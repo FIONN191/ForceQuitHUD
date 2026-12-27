@@ -47,6 +47,11 @@ struct MorphLayout: Equatable {
     }
 }
 
+enum HUDTab: String, Equatable {
+    case running
+    case apps
+}
+
 @MainActor
 final class HUDController: ObservableObject {
     @Published var isCollapsed: Bool
@@ -54,8 +59,11 @@ final class HUDController: ObservableObject {
     @Published var isPanelVisible: Bool
     @Published var launchAtLogin: Bool
     @Published var launchError: String?
+    @Published var activeTab: HUDTab = .running
 
     let monitor = AppMonitor()
+    let launcher = AppLauncher()
+    lazy var launchpad = LaunchpadController(launcher: launcher, monitor: monitor)
     let updater = UpdateManager()
     private let launchManager = LaunchAgentManager()
     private let defaults = UserDefaults.standard
@@ -130,7 +138,7 @@ final class HUDController: ObservableObject {
         let origin = initialOrigin(size: initialSize, in: visibleFrame)
 
         let panel = FloatingPanel(contentRect: CGRect(origin: origin, size: initialSize))
-        let rootView = HUDContentView(controller: self, monitor: monitor, updater: updater)
+        let rootView = HUDContentView(controller: self, monitor: monitor, launcher: launcher, updater: updater)
         let hostingView = NSHostingView(rootView: rootView)
         hostingView.sizingOptions = []
         hostingView.autoresizingMask = [.width, .height]
@@ -140,6 +148,12 @@ final class HUDController: ObservableObject {
 
         if isPanelVisible {
             panel.orderFrontRegardless()
+        }
+
+        // Warm the Launchpad catalog and first-page thumbnails shortly after launch so opening feels instant.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(900))
+            self?.launcher.refreshIfNeeded()
         }
     }
 
@@ -416,7 +430,51 @@ final class HUDController: ObservableObject {
         NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
     }
 
+    func switchTab(_ tab: HUDTab) {
+        activeTab = tab
+        if tab == .apps {
+            launcher.refreshIfNeeded()
+        } else {
+            monitor.refresh()
+        }
+    }
+
+    func toggleAppsTab() {
+        if activeTab == .apps {
+            switchTab(.running)
+        } else {
+            switchTab(.apps)
+        }
+    }
+
+    func openAppFolder(_ folder: AppFolderShortcut) {
+        launcher.openFolder(folder) { [weak self] message, isError in
+            self?.monitor.showBanner(message, isError: isError)
+        }
+    }
+
+    func openChromeAppsFolder() {
+        launcher.openChromeAppsFolder { [weak self] message, isError in
+            self?.monitor.showBanner(message, isError: isError)
+        }
+    }
+
+    func openApplicationsFolder() {
+        launcher.openApplicationsFolder { [weak self] message, isError in
+            self?.monitor.showBanner(message, isError: isError)
+        }
+    }
+
+    func toggleLaunchpad() {
+        launchpad.toggle()
+    }
+
+    func showLaunchpad() {
+        launchpad.show()
+    }
+
     func quitApp() {
+        launchpad.hide()
         monitor.stopObserving()
         NSApp.terminate(nil)
     }
@@ -463,6 +521,55 @@ final class HUDController: ObservableObject {
         )
         resetItem.target = self
         menu.addItem(resetItem)
+
+        menu.addItem(.separator())
+
+        menu.addItem(makeBulkQuitMenuItem(scope: .allApps, count: monitor.allAppTargets.count))
+        menu.addItem(makeBulkQuitMenuItem(scope: .allWeb, count: monitor.allWebTargets.count))
+        menu.addItem(makeBulkQuitMenuItem(scope: .aiApps, count: monitor.allAITargets.count))
+        if !monitor.lockedKeys.isEmpty {
+            let unlockItem = NSMenuItem(
+                title: "解锁全部锁定项 (\(monitor.lockedKeys.count))",
+                action: #selector(menuUnlockAll),
+                keyEquivalent: ""
+            )
+            unlockItem.target = self
+            menu.addItem(unlockItem)
+        }
+
+        menu.addItem(.separator())
+
+        let launchpadItem = NSMenuItem(
+            title: "打开 Launchpad",
+            action: #selector(menuToggleLaunchpad),
+            keyEquivalent: ""
+        )
+        launchpadItem.target = self
+        menu.addItem(launchpadItem)
+
+        let browseAppsItem = NSMenuItem(
+            title: "浏览 Apps / Chrome Apps…",
+            action: #selector(menuOpenAppsTab),
+            keyEquivalent: ""
+        )
+        browseAppsItem.target = self
+        menu.addItem(browseAppsItem)
+
+        let foldersMenu = NSMenu()
+        launcher.refreshFoldersOnly()
+        for folder in launcher.folders {
+            let folderItem = NSMenuItem(
+                title: "\(folder.title) (\(folder.appCount))",
+                action: #selector(menuOpenAppFolder(_:)),
+                keyEquivalent: ""
+            )
+            folderItem.target = self
+            folderItem.representedObject = folder.url.path
+            foldersMenu.addItem(folderItem)
+        }
+        let openFoldersItem = NSMenuItem(title: "打开 Apps 文件夹", action: nil, keyEquivalent: "")
+        openFoldersItem.submenu = foldersMenu
+        menu.addItem(openFoldersItem)
 
         menu.addItem(.separator())
 
@@ -542,6 +649,27 @@ final class HUDController: ObservableObject {
         openActivityMonitor()
     }
 
+    @objc private func menuOpenAppsTab() {
+        if !isPanelVisible {
+            showPanel()
+        }
+        if isCollapsed {
+            setCollapsed(false)
+        }
+        switchTab(.apps)
+    }
+
+    @objc private func menuToggleLaunchpad() {
+        toggleLaunchpad()
+    }
+
+    @objc private func menuOpenAppFolder(_ sender: NSMenuItem) {
+        guard let path = sender.representedObject as? String else { return }
+        if let folder = launcher.folders.first(where: { $0.url.path == path }) {
+            openAppFolder(folder)
+        }
+    }
+
     @objc private func menuInstallUpdate() {
         updater.installAvailableUpdate()
     }
@@ -562,6 +690,79 @@ final class HUDController: ObservableObject {
 
     @objc private func menuQuit() {
         quitApp()
+    }
+
+    private func makeBulkQuitMenuItem(scope: BulkQuitScope, count: Int) -> NSMenuItem {
+        let item = NSMenuItem(
+            title: "退出\(scope.shortTitle) (\(count))",
+            action: nil,
+            keyEquivalent: ""
+        )
+        guard count > 0, !monitor.isBatchTerminating else {
+            item.isEnabled = false
+            return item
+        }
+
+        let submenu = NSMenu()
+        let gracefulAction: Selector
+        let forceAction: Selector
+        switch scope {
+        case .allApps:
+            gracefulAction = #selector(menuQuitAllAppsGraceful)
+            forceAction = #selector(menuQuitAllAppsForce)
+        case .allWeb:
+            gracefulAction = #selector(menuQuitAllWebGraceful)
+            forceAction = #selector(menuQuitAllWebForce)
+        case .aiApps:
+            gracefulAction = #selector(menuQuitAllAIGraceful)
+            forceAction = #selector(menuQuitAllAIForce)
+        }
+        let graceful = NSMenuItem(
+            title: "常规退出（允许保存提示）",
+            action: gracefulAction,
+            keyEquivalent: ""
+        )
+        graceful.target = self
+        submenu.addItem(graceful)
+
+        let force = NSMenuItem(
+            title: "强制退出",
+            action: forceAction,
+            keyEquivalent: ""
+        )
+        force.target = self
+        submenu.addItem(force)
+
+        item.submenu = submenu
+        return item
+    }
+
+    @objc private func menuQuitAllAppsGraceful() {
+        monitor.terminateAll(scope: .allApps, force: false)
+    }
+
+    @objc private func menuQuitAllAppsForce() {
+        monitor.terminateAll(scope: .allApps, force: true)
+    }
+
+    @objc private func menuQuitAllWebGraceful() {
+        monitor.terminateAll(scope: .allWeb, force: false)
+    }
+
+    @objc private func menuQuitAllWebForce() {
+        monitor.terminateAll(scope: .allWeb, force: true)
+    }
+
+    @objc private func menuQuitAllAIGraceful() {
+        monitor.terminateAll(scope: .aiApps, force: false)
+    }
+
+    @objc private func menuQuitAllAIForce() {
+        monitor.terminateAll(scope: .aiApps, force: true)
+    }
+
+    @objc private func menuUnlockAll() {
+        monitor.unlockAll()
     }
 
     private var currentExecutablePath: String? {

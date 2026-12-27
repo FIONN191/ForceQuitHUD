@@ -6,10 +6,64 @@ import Foundation
 @MainActor
 final class AppMonitor: ObservableObject {
     @Published private(set) var items: [AppItem] = []
+    @Published private(set) var runningBundlePaths: Set<String> = []
     @Published private(set) var icons: [pid_t: NSImage] = [:]
     @Published private(set) var terminatingPIDs: Set<pid_t> = []
+    @Published private(set) var isBatchTerminating: Bool = false
+    @Published private(set) var lockedKeys: Set<String> = []
     @Published var bannerMessage: String?
     @Published var isBannerError: Bool = false
+
+    private static let lockedKeysDefaultsKey = "ForceQuitHUD.lockedAppKeys"
+    private let defaults = UserDefaults.standard
+
+    var allAppTargets: [AppItem] {
+        AppItem.targets(for: .allApps, in: items, excluding: lockedKeys)
+    }
+
+    var allWebTargets: [AppItem] {
+        AppItem.targets(for: .allWeb, in: items, excluding: lockedKeys)
+    }
+
+    var allAITargets: [AppItem] {
+        AppItem.targets(for: .aiApps, in: items, excluding: lockedKeys)
+    }
+
+    func lockedCount(for scope: BulkQuitScope) -> Int {
+        AppItem.targets(for: scope, in: items)
+            .filter { lockedKeys.contains($0.lockKey) }
+            .count
+    }
+
+    func isLocked(_ item: AppItem) -> Bool {
+        !item.isFinder && lockedKeys.contains(item.lockKey)
+    }
+
+    func toggleLock(_ item: AppItem) {
+        guard !item.isFinder else { return }
+        let key = item.lockKey
+        if lockedKeys.contains(key) {
+            lockedKeys.remove(key)
+            saveLockedKeys()
+            showBanner("已解锁 \(item.name)", isError: false)
+        } else {
+            lockedKeys.insert(key)
+            saveLockedKeys()
+            showBanner("已锁定 \(item.name)（防止退出）", isError: false)
+        }
+    }
+
+    func unlockAll() {
+        let count = lockedKeys.count
+        guard count > 0 else { return }
+        lockedKeys.removeAll()
+        saveLockedKeys()
+        showBanner("已解锁全部 \(count) 个锁定项", isError: false)
+    }
+
+    private func saveLockedKeys() {
+        defaults.set(Array(lockedKeys).sorted(), forKey: Self.lockedKeysDefaultsKey)
+    }
 
     private var workspaceObservers: [NSObjectProtocol] = []
     private var refreshTimerTask: Task<Void, Never>?
@@ -17,6 +71,8 @@ final class AppMonitor: ObservableObject {
     private let selfPID = ProcessInfo.processInfo.processIdentifier
 
     init() {
+        let saved = defaults.stringArray(forKey: Self.lockedKeysDefaultsKey) ?? []
+        self.lockedKeys = Set(saved)
         refresh()
         startObserving()
     }
@@ -35,6 +91,7 @@ final class AppMonitor: ObservableObject {
         let running = NSWorkspace.shared.runningApplications
         var nextItems: [AppItem] = []
         var nextIcons: [pid_t: NSImage] = [:]
+        var nextBundlePaths: Set<String> = []
 
         let fallbackIcon = NSWorkspace.shared.icon(for: .applicationBundle)
 
@@ -46,13 +103,27 @@ final class AppMonitor: ObservableObject {
             let displayName = app.localizedName?.trimmingCharacters(in: .whitespacesAndNewlines)
             let name = (displayName?.isEmpty == false) ? displayName! : "PID \(pid)"
 
+            if let path = app.bundleURL?.standardizedFileURL.path {
+                nextBundlePaths.insert(path)
+            }
+            let isWeb = AppItem.isBrowserOrWebApp(
+                bundleIdentifier: app.bundleIdentifier,
+                bundleURL: app.bundleURL
+            )
+            let isAI = AppItem.isAIApp(
+                name: name,
+                bundleIdentifier: app.bundleIdentifier,
+                bundleURL: app.bundleURL
+            )
             let item = AppItem(
                 pid: pid,
                 name: name,
                 bundleIdentifier: app.bundleIdentifier,
                 isActive: app.isActive,
                 isHidden: app.isHidden,
-                isFinishedLaunching: app.isFinishedLaunching
+                isFinishedLaunching: app.isFinishedLaunching,
+                isWeb: isWeb,
+                isAI: isAI
             )
             nextItems.append(item)
             nextIcons[pid] = icons[pid] ?? app.icon ?? fallbackIcon
@@ -63,6 +134,9 @@ final class AppMonitor: ObservableObject {
         if sorted != items {
             items = sorted
         }
+        if nextBundlePaths != runningBundlePaths {
+            runningBundlePaths = nextBundlePaths
+        }
         if Set(nextIcons.keys) != Set(icons.keys) {
             icons = nextIcons
         }
@@ -72,7 +146,136 @@ final class AppMonitor: ObservableObject {
         icons[item.pid] ?? NSWorkspace.shared.icon(for: .applicationBundle)
     }
 
+    /// Activates and brings the target application (and its windows) to the foreground.
+    func activate(_ item: AppItem) {
+        guard let app = NSRunningApplication(processIdentifier: item.pid), !app.isTerminated else {
+            refresh()
+            showBanner("\(item.name) 已退出", isError: true)
+            return
+        }
+
+        if app.isHidden {
+            app.unhide()
+        }
+
+        let activated = app.activate(options: .activateAllWindows)
+        if !activated, let bundleURL = app.bundleURL {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            NSWorkspace.shared.openApplication(at: bundleURL, configuration: config) { [weak self] _, error in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.refresh()
+                    if let error {
+                        self.showBanner("切换失败: \(error.localizedDescription)", isError: true)
+                    } else {
+                        self.showBanner("已切换到 \(item.name)", isError: false)
+                    }
+                }
+            }
+            return
+        }
+
+        if activated {
+            refresh()
+            showBanner("已切换到 \(item.name)", isError: false)
+        } else {
+            showBanner("无法切换到 \(item.name)", isError: true)
+        }
+    }
+
+    func toggleHidden(_ item: AppItem) {
+        guard let app = NSRunningApplication(processIdentifier: item.pid), !app.isTerminated else {
+            refresh()
+            return
+        }
+        let wasHidden = app.isHidden
+        let ok = wasHidden ? app.unhide() : app.hide()
+        refresh()
+        if ok {
+            showBanner("\(wasHidden ? "已显示" : "已隐藏") \(item.name)", isError: false)
+        } else {
+            showBanner("无法\(wasHidden ? "显示" : "隐藏") \(item.name)", isError: true)
+        }
+    }
+
+    func revealInFinder(_ item: AppItem) {
+        guard let app = NSRunningApplication(processIdentifier: item.pid),
+              let bundleURL = app.bundleURL else {
+            showBanner("无法定位 \(item.name) 的应用路径", isError: true)
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([bundleURL])
+        showBanner("已在 Finder 中显示 \(item.name)", isError: false)
+    }
+
+    func copyInfo(_ item: AppItem) {
+        let bundleID = item.bundleIdentifier ?? "无"
+        let text = "\(item.name)\nBundle ID: \(bundleID)\nPID: \(item.pid)"
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        showBanner("已复制 \(item.name) 信息 (PID \(item.pid))", isError: false)
+    }
+
+    func copyPID(_ item: AppItem) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString("\(item.pid)", forType: .string)
+        showBanner("已复制 PID: \(item.pid)", isError: false)
+    }
+
+    func relaunch(_ item: AppItem) {
+        guard !isLocked(item) else {
+            showBanner("\(item.name) 已锁定，请先解锁", isError: true)
+            return
+        }
+        guard !terminatingPIDs.contains(item.pid) else { return }
+        guard let app = NSRunningApplication(processIdentifier: item.pid),
+              let bundleURL = app.bundleURL else {
+            showBanner("无法定位 \(item.name) 的应用路径", isError: true)
+            return
+        }
+
+        if item.isFinder {
+            terminate(item, force: true)
+            return
+        }
+
+        terminatingPIDs.insert(item.pid)
+        Task { @MainActor [weak self] in
+            let result = await ProcessTerminator.terminate(pid: item.pid, force: true)
+            guard let self else { return }
+            self.terminatingPIDs.remove(item.pid)
+
+            if let errorMessage = result.userMessage {
+                self.refresh()
+                self.showBanner(errorMessage, isError: true)
+                return
+            }
+
+            try? await Task.sleep(for: .milliseconds(250))
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            NSWorkspace.shared.openApplication(at: bundleURL, configuration: config) { [weak self] _, error in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.refresh()
+                    if let error {
+                        self.showBanner("重启失败: \(error.localizedDescription)", isError: true)
+                    } else {
+                        self.showBanner("已重启 \(item.name)", isError: false)
+                    }
+                }
+            }
+        }
+    }
+
     func terminate(_ item: AppItem, force: Bool) {
+        guard !isLocked(item) else {
+            showBanner("\(item.name) 已锁定，请先解锁", isError: true)
+            return
+        }
         guard !terminatingPIDs.contains(item.pid) else { return }
         terminatingPIDs.insert(item.pid)
 
@@ -93,7 +296,62 @@ final class AppMonitor: ObservableObject {
         }
     }
 
-    private func showBanner(_ message: String, isError: Bool) {
+    func terminateAll(scope: BulkQuitScope, force: Bool) {
+        guard !isBatchTerminating else { return }
+        let skippedLocked = lockedCount(for: scope)
+        let targets = AppItem.targets(for: scope, in: items, excluding: lockedKeys)
+            .filter { !terminatingPIDs.contains($0.pid) }
+        guard !targets.isEmpty else {
+            if skippedLocked > 0 {
+                showBanner("全部 \(skippedLocked) 个\(scope.unitName)均已锁定", isError: false)
+            } else {
+                showBanner("没有可退出的\(scope.unitName)", isError: false)
+            }
+            return
+        }
+
+        isBatchTerminating = true
+        for item in targets {
+            terminatingPIDs.insert(item.pid)
+        }
+
+        Task { @MainActor [weak self] in
+            let results = await withTaskGroup(of: (pid_t, TerminationResult).self) { group in
+                for item in targets {
+                    let pid = item.pid
+                    group.addTask {
+                        let result = await ProcessTerminator.terminate(pid: pid, force: force)
+                        return (pid, result)
+                    }
+                }
+                var collected: [(pid_t, TerminationResult)] = []
+                collected.reserveCapacity(targets.count)
+                for await pair in group {
+                    collected.append(pair)
+                }
+                return collected
+            }
+
+            guard let self else { return }
+            for (pid, _) in results {
+                self.terminatingPIDs.remove(pid)
+            }
+            self.isBatchTerminating = false
+            self.refresh()
+
+            let failedCount = results.filter { $0.1.userMessage != nil }.count
+            let succeededCount = results.count - failedCount
+            let verb = force ? "已强制退出" : "已请求退出"
+            let skippedSuffix = skippedLocked > 0 ? "（已跳过 \(skippedLocked) 个锁定）" : ""
+            if failedCount > 0 {
+                self.showBanner("\(verb) \(succeededCount) 个\(scope.unitName)，\(failedCount) 个失败\(skippedSuffix)", isError: true)
+            } else {
+                self.showBanner("\(verb) \(succeededCount) 个\(scope.unitName)\(skippedSuffix)", isError: false)
+            }
+        }
+    }
+
+    func showBanner(_ message: String, isError: Bool) {
         bannerDismissTask?.cancel()
         bannerMessage = message
         isBannerError = isError

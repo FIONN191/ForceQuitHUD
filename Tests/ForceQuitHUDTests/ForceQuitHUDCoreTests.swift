@@ -30,6 +30,110 @@ struct ForceQuitHUDCoreTests {
         #expect(AppItem.filter(items, query: "preferences").map(\.name) == ["System Settings"])
     }
 
+    @Test("Detects browsers and standalone web apps without matching unrelated apps")
+    func detectBrowsersAndWebApps() {
+        #expect(AppItem.isBrowserOrWebApp(bundleIdentifier: "com.apple.Safari"))
+        #expect(AppItem.isBrowserOrWebApp(bundleIdentifier: "com.google.Chrome"))
+        #expect(AppItem.isBrowserOrWebApp(bundleIdentifier: "com.citrolabs.ego.lite"))
+        #expect(AppItem.isBrowserOrWebApp(bundleIdentifier: "company.thebrowser.Browser"))
+        #expect(AppItem.isBrowserOrWebApp(bundleIdentifier: "com.google.Chrome.app.cadlkienfkclaiaibeoongdcgmdikeeg"))
+        #expect(AppItem.isBrowserOrWebApp(bundleIdentifier: "com.citrolabs.ego.lite.app.mjoklplbddabcmpepnokjaffbmgbkkgg"))
+        #expect(AppItem.isBrowserOrWebApp(bundleIdentifier: "com.apple.Safari.WebApp.1234"))
+        #expect(AppItem.isBrowserOrWebApp(bundleIdentifier: "com.quark.desktop.app.dkkohaldfdkeohnijckjbaeehfpjfnnh"))
+        #expect(AppItem.isBrowserOrWebApp(bundleIdentifier: "com.anthropic.claudefordesktop.artifact-app.c93914b7"))
+        #expect(
+            AppItem.isBrowserOrWebApp(
+                bundleIdentifier: "com.unknown.pwa",
+                bundleURL: URL(fileURLWithPath: "/Users/test/Applications/Chrome Apps.localized/Demo.app")
+            )
+        )
+
+        #expect(!AppItem.isBrowserOrWebApp(bundleIdentifier: "com.apple.finder"))
+        #expect(!AppItem.isBrowserOrWebApp(bundleIdentifier: "com.google.antigravity"))
+        #expect(!AppItem.isBrowserOrWebApp(bundleIdentifier: "com.bytedance.douyin.webcastmate"))
+        #expect(!AppItem.isBrowserOrWebApp(bundleIdentifier: "com.apple.systempreferences"))
+    }
+
+    @Test("Bulk quit targets exclude Finder and isolate web apps and AI apps")
+    func bulkQuitTargets() {
+        let items = [
+            AppItem(pid: 1, name: "Antigravity", bundleIdentifier: "com.google.antigravity", isActive: true, isHidden: false, isFinishedLaunching: true, isWeb: false, isAI: true),
+            AppItem(pid: 2, name: "ego lite", bundleIdentifier: "com.citrolabs.ego.lite", isActive: false, isHidden: false, isFinishedLaunching: true, isWeb: true, isAI: false),
+            AppItem(pid: 3, name: "ChatGPT Web", bundleIdentifier: "com.google.Chrome.app.abc", isActive: false, isHidden: false, isFinishedLaunching: true, isWeb: true, isAI: true),
+            AppItem(pid: 4, name: "Finder", bundleIdentifier: "com.apple.finder", isActive: false, isHidden: false, isFinishedLaunching: true, isWeb: false, isAI: false)
+        ]
+
+        #expect(AppItem.targets(for: .allApps, in: items).map(\.name) == ["Antigravity", "ego lite", "ChatGPT Web"])
+        #expect(AppItem.targets(for: .allWeb, in: items).map(\.name) == ["ego lite", "ChatGPT Web"])
+        #expect(AppItem.targets(for: .aiApps, in: items).map(\.name) == ["Antigravity", "ChatGPT Web"])
+
+        let locked: Set<String> = [items[0].lockKey, items[1].lockKey]
+        #expect(AppItem.targets(for: .allApps, in: items, excluding: locked).map(\.name) == ["ChatGPT Web"])
+        #expect(AppItem.targets(for: .allWeb, in: items, excluding: locked).map(\.name) == ["ChatGPT Web"])
+        #expect(AppItem.targets(for: .aiApps, in: items, excluding: locked).map(\.name) == ["ChatGPT Web"])
+    }
+
+    @Test("Detects Antigravity, ChatGPT, Claude, Orca, Muse and related AI apps")
+    func detectAIApps() {
+        #expect(AppItem.isAIApp(name: "Antigravity", bundleIdentifier: "com.google.antigravity"))
+        #expect(AppItem.isAIApp(name: "ChatGPT", bundleIdentifier: "com.openai.codex"))
+        #expect(AppItem.isAIApp(name: "ChatGPT", bundleIdentifier: "com.openai.chat"))
+        #expect(AppItem.isAIApp(name: "Claude", bundleIdentifier: "com.anthropic.claudefordesktop"))
+        #expect(AppItem.isAIApp(name: "Orca", bundleIdentifier: "com.stablyai.orca"))
+        #expect(AppItem.isAIApp(name: "Muse", bundleIdentifier: "com.meta.endo"))
+        #expect(AppItem.isAIApp(name: "MuseLink", bundleIdentifier: "io.github.aenvo.muselink"))
+        #expect(AppItem.isAIApp(name: "Gemini", bundleIdentifier: "com.google.GeminiMacOS"))
+
+        #expect(!AppItem.isAIApp(name: "Finder", bundleIdentifier: "com.apple.finder"))
+        #expect(!AppItem.isAIApp(name: "Telegram", bundleIdentifier: "ru.keepcoder.Telegram"))
+        #expect(!AppItem.isAIApp(name: "Clash Verge", bundleIdentifier: "io.github.clash-verge-rev.clash-verge-rev"))
+    }
+
+    @Test("Lock keys normalize bundle IDs and fall back to name when missing")
+    func lockKeyNormalization() {
+        let withBundle = AppItem(pid: 1, name: "Clash Verge", bundleIdentifier: "  Com.Clash.Verge ", isActive: false, isHidden: false, isFinishedLaunching: true)
+        let withoutBundle = AppItem(pid: 2, name: "Custom App", bundleIdentifier: nil, isActive: false, isHidden: false, isFinishedLaunching: true)
+
+        #expect(withBundle.lockKey == "com.clash.verge")
+        #expect(withoutBundle.lockKey == "name:custom app")
+    }
+
+    @Test("AppCatalog discovers Chrome Apps, extra web app dirs, and Applications")
+    func appCatalogDiscoveryAndFilter() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("ForceQuitHUDCatalog-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let home = tempRoot.appendingPathComponent("home", isDirectory: true)
+        let sysApps = tempRoot.appendingPathComponent("Applications", isDirectory: true)
+        let chromeApps = home.appendingPathComponent("Applications/Chrome Apps.localized", isDirectory: true)
+        let egoApps = home.appendingPathComponent("Applications/ego (lite) Apps.localized", isDirectory: true)
+
+        try fm.createDirectory(at: chromeApps.appendingPathComponent("ChatGPT.app"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: chromeApps.appendingPathComponent("GitHub.app"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: egoApps.appendingPathComponent("Google Flow.app"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: sysApps.appendingPathComponent("Obsidian.app"), withIntermediateDirectories: true)
+
+        let folders = InstalledAppItem.discoverFolders(
+            homeDirectory: home,
+            systemApplicationsDirs: [sysApps],
+            fileManager: fm
+        )
+        #expect(folders.map(\.title).contains("Chrome Apps"))
+        #expect(folders.map(\.title).contains("ego (lite) Apps"))
+
+        let items = InstalledAppItem.scan(folders: folders, fileManager: fm)
+        #expect(InstalledAppItem.filter(items, category: .chromeApps, query: "").map(\.name) == ["ChatGPT", "GitHub"])
+        #expect(InstalledAppItem.filter(items, category: .webApps, query: "").map(\.name) == ["Google Flow"])
+        #expect(InstalledAppItem.filter(items, category: nil, query: "obs").map(\.name) == ["Obsidian"])
+
+        let pages = InstalledAppItem.paginate(items, pageSize: 2)
+        #expect(pages.count == 2)
+        #expect(pages[0].count == 2)
+        #expect(pages[1].count == 2)
+        #expect(InstalledAppItem.paginate([], pageSize: 35).isEmpty)
+    }
+
     @Test("Clamp origin keeps panel completely inside visible screen bounds")
     func clampOrigin() {
         let screen = CGRect(x: 0, y: 25, width: 1440, height: 875)
