@@ -137,14 +137,13 @@ final class UpdateManager: ObservableObject {
         // The new instance waits for this one to exit before it starts (see AppDelegate).
         configuration.arguments = ["--relaunch-after", String(ProcessInfo.processInfo.processIdentifier)]
 
-        NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration) { _, error in
-            Task { @MainActor [weak self] in
-                if error != nil {
-                    self?.phase = .idle
-                    self?.flash("已安装 \(release.tagName)，重新打开 ForceQuitHUD 后生效")
-                    return
-                }
+        Task { @MainActor [weak self] in
+            do {
+                _ = try await NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration)
                 NSApp.terminate(nil)
+            } catch {
+                self?.phase = .idle
+                self?.flash("已安装 \(release.tagName)，重新打开 ForceQuitHUD 后生效")
             }
         }
     }

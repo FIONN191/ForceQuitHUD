@@ -162,15 +162,15 @@ final class AppMonitor: ObservableObject {
         if !activated, let bundleURL = app.bundleURL {
             let config = NSWorkspace.OpenConfiguration()
             config.activates = true
-            NSWorkspace.shared.openApplication(at: bundleURL, configuration: config) { [weak self] _, error in
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    self.refresh()
-                    if let error {
-                        self.showBanner("切换失败: \(error.localizedDescription)", isError: true)
-                    } else {
-                        self.showBanner("已切换到 \(item.name)", isError: false)
-                    }
+            let appName = item.name
+            Task { @MainActor [weak self] in
+                do {
+                    _ = try await NSWorkspace.shared.openApplication(at: bundleURL, configuration: config)
+                    self?.refresh()
+                    self?.showBanner("已切换到 \(appName)", isError: false)
+                } catch {
+                    self?.refresh()
+                    self?.showBanner("切换失败: \(error.localizedDescription)", isError: true)
                 }
             }
             return
@@ -257,16 +257,13 @@ final class AppMonitor: ObservableObject {
             try? await Task.sleep(for: .milliseconds(250))
             let config = NSWorkspace.OpenConfiguration()
             config.activates = true
-            NSWorkspace.shared.openApplication(at: bundleURL, configuration: config) { [weak self] _, error in
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    self.refresh()
-                    if let error {
-                        self.showBanner("重启失败: \(error.localizedDescription)", isError: true)
-                    } else {
-                        self.showBanner("已重启 \(item.name)", isError: false)
-                    }
-                }
+            do {
+                _ = try await NSWorkspace.shared.openApplication(at: bundleURL, configuration: config)
+                self.refresh()
+                self.showBanner("已重启 \(item.name)", isError: false)
+            } catch {
+                self.refresh()
+                self.showBanner("重启失败: \(error.localizedDescription)", isError: true)
             }
         }
     }
