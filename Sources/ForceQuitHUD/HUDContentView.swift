@@ -1150,6 +1150,8 @@ private struct AppRowView: View {
 
                 Spacer(minLength: 4)
             }
+            .padding(.leading, 8)
+            .padding(.vertical, 5.5)
             .contentShape(Rectangle())
             .onTapGesture(perform: onActivate)
             .gesture(
@@ -1160,7 +1162,7 @@ private struct AppRowView: View {
                     .onEnded { _ in
                         onDragEnded()
                     },
-                including: allowDragReorder ? .all : .none
+                including: allowDragReorder ? .all : .subviews
             )
             .help("点击切换到 \(item.name)，按住上下拖动排序，右键查看更多操作")
 
@@ -1247,8 +1249,7 @@ private struct AppRowView: View {
                 .help(item.isFinder ? "重启 Finder" : "立即强制退出")
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5.5)
+        .padding(.trailing, 8)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(
@@ -1538,6 +1539,8 @@ private struct InstalledAppRowView: View {
 
                     Spacer(minLength: 4)
                 }
+                .padding(.leading, 8)
+                .padding(.vertical, 5.5)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1584,8 +1587,7 @@ private struct InstalledAppRowView: View {
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5.5)
+        .padding(.trailing, 8)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(Color.primary.opacity(isHovered ? 0.09 : 0.0))

@@ -1,5 +1,7 @@
+import AppKit
 import CoreGraphics
 import Foundation
+import SwiftUI
 import Testing
 @testable import ForceQuitHUDCore
 
@@ -387,5 +389,82 @@ struct ForceQuitHUDCoreTests {
 
         #expect(AppItem.reorderedKeys(["a", "b", "c"], moving: "c", to: "a") == ["c", "a", "b"])
         #expect(AppItem.reorderedKeys(["a", "b", "c"], moving: "a", to: "c") == ["b", "c", "a"])
+    }
+
+    @Test("AppActivator prefers bundle reopen and filters helper/offscreen windows")
+    func appActivatorStrategyAndWindowFiltering() {
+        let cutKitURL = URL(fileURLWithPath: "/Applications/CutKit.app")
+        #expect(AppActivator.strategy(bundleURL: cutKitURL) == .reopenBundle(cutKitURL.standardizedFileURL))
+        #expect(AppActivator.strategy(bundleURL: nil) == .activatePIDOnly)
+
+        let pid: pid_t = 59619
+        let helperAndMinimizedOnly = [
+            // Offscreen minimized main window
+            WindowSnapshot(ownerPID: pid, layer: 0, isOnScreen: false, alpha: 1.0, bounds: CGRect(x: 86, y: 39, width: 880, height: 890)),
+            // AppKit 36pt titlebar helper surface
+            WindowSnapshot(ownerPID: pid, layer: 0, isOnScreen: true, alpha: 1.0, bounds: CGRect(x: 0, y: 0, width: 1470, height: 36)),
+            // Floating layer-3 overlay
+            WindowSnapshot(ownerPID: pid, layer: 3, isOnScreen: true, alpha: 1.0, bounds: CGRect(x: 10, y: 10, width: 300, height: 300)),
+            // Transparent window
+            WindowSnapshot(ownerPID: pid, layer: 0, isOnScreen: true, alpha: 0.0, bounds: CGRect(x: 10, y: 10, width: 500, height: 400))
+        ]
+        #expect(!AppActivator.hasVisibleStandardWindow(pid: pid, in: helperAndMinimizedOnly))
+
+        let withRealMainWindow = helperAndMinimizedOnly + [
+            WindowSnapshot(ownerPID: pid, layer: 0, isOnScreen: true, alpha: 1.0, bounds: CGRect(x: 86, y: 39, width: 880, height: 890))
+        ]
+        #expect(AppActivator.hasVisibleStandardWindow(pid: pid, in: withRealMainWindow))
+        #expect(!AppActivator.hasVisibleStandardWindow(pid: 99999, in: withRealMainWindow))
+    }
+
+    @Test("Row tap gesture fires both during search filter (.subviews mask) and normal reorder mode (.all mask)")
+    @MainActor
+    func rowTapGestureFiresDuringSearchAndNormalMode() {
+        _ = NSApplication.shared
+
+        func simulateRowClick(allowDragReorder: Bool) -> Int {
+            var taps = 0
+            let row = HStack {
+                Text("CutKit")
+                Spacer()
+            }
+            .frame(width: 200, height: 33)
+            .contentShape(Rectangle())
+            .onTapGesture { taps += 1 }
+            .gesture(
+                DragGesture(minimumDistance: 5)
+                    .onChanged { _ in },
+                including: allowDragReorder ? .all : .subviews
+            )
+
+            let panel = NSPanel(
+                contentRect: CGRect(x: 100, y: 100, width: 200, height: 33),
+                styleMask: [.nonactivatingPanel, .borderless],
+                backing: .buffered,
+                defer: false
+            )
+            let hosting = NSHostingView(rootView: row)
+            hosting.frame = CGRect(x: 0, y: 0, width: 200, height: 33)
+            panel.contentView = hosting
+            hosting.layoutSubtreeIfNeeded()
+
+            let pt = CGPoint(x: 60, y: 16)
+            let now = ProcessInfo.processInfo.systemUptime
+            let down = NSEvent.mouseEvent(
+                with: .leftMouseDown, location: pt, modifierFlags: [], timestamp: now,
+                windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1.0
+            )!
+            let up = NSEvent.mouseEvent(
+                with: .leftMouseUp, location: pt, modifierFlags: [], timestamp: now + 0.04,
+                windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 0.0
+            )!
+            hosting.mouseDown(with: down)
+            hosting.mouseUp(with: up)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+            return taps
+        }
+
+        #expect(simulateRowClick(allowDragReorder: false) == 1)
+        #expect(simulateRowClick(allowDragReorder: true) == 1)
     }
 }

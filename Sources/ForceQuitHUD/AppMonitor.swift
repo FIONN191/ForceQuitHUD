@@ -222,41 +222,23 @@ final class AppMonitor: ObservableObject {
         icons[item.pid] ?? NSWorkspace.shared.icon(for: .applicationBundle)
     }
 
-    /// Activates and brings the target application (and its windows) to the foreground.
+    /// Activates and brings the target application (and its minimized or closed windows) to the foreground.
     func activate(_ item: AppItem) {
-        guard let app = NSRunningApplication(processIdentifier: item.pid), !app.isTerminated else {
-            refresh()
-            showBanner("\(item.name) 已退出", isError: true)
-            return
-        }
-
-        if app.isHidden {
-            app.unhide()
-        }
-
-        let activated = app.activate(options: .activateAllWindows)
-        if !activated, let bundleURL = app.bundleURL {
-            let config = NSWorkspace.OpenConfiguration()
-            config.activates = true
-            let appName = item.name
-            Task { @MainActor [weak self] in
-                do {
-                    _ = try await NSWorkspace.shared.openApplication(at: bundleURL, configuration: config)
-                    self?.refresh()
-                    self?.showBanner("已切换到 \(appName)", isError: false)
-                } catch {
-                    self?.refresh()
-                    self?.showBanner("切换失败: \(error.localizedDescription)", isError: true)
-                }
+        let appName = item.name
+        let pid = item.pid
+        let fallbackURL = item.bundleURL
+        Task { @MainActor [weak self] in
+            let outcome = await AppActivator.activateRunningApp(pid: pid, fallbackBundleURL: fallbackURL)
+            guard let self else { return }
+            self.refresh()
+            switch outcome {
+            case .activated:
+                self.showBanner("已切换到 \(appName)", isError: false)
+            case .exited:
+                self.showBanner("\(appName) 已退出", isError: true)
+            case .failed(let reason):
+                self.showBanner("切换失败: \(reason)", isError: true)
             }
-            return
-        }
-
-        if activated {
-            refresh()
-            showBanner("已切换到 \(item.name)", isError: false)
-        } else {
-            showBanner("无法切换到 \(item.name)", isError: true)
         }
     }
 

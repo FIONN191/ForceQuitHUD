@@ -144,15 +144,13 @@ final class AppLauncher: ObservableObject {
     }
 
     func openApp(_ item: InstalledAppItem, onResult: ((String, Bool) -> Void)? = nil) {
-        let config = NSWorkspace.OpenConfiguration()
-        config.activates = true
         let targetURL = item.url
         let appName = item.name
         Task { @MainActor in
-            do {
-                _ = try await NSWorkspace.shared.openApplication(at: targetURL, configuration: config)
+            switch await AppActivator.openOrActivateBundle(at: targetURL) {
+            case .success:
                 onResult?("已打开 \(appName)", false)
-            } catch {
+            case .failure(let error):
                 onResult?("打开失败: \(error.localizedDescription)", true)
             }
         }

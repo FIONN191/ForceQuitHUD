@@ -146,7 +146,7 @@ final class HUDController: ObservableObject {
             loginItems: loginItems,
             updater: updater
         )
-        let hostingView = NSHostingView(rootView: rootView)
+        let hostingView = FirstMouseHostingView(rootView: rootView)
         hostingView.sizingOptions = []
         hostingView.autoresizingMask = [.width, .height]
         hostingView.frame = CGRect(origin: .zero, size: initialSize)
