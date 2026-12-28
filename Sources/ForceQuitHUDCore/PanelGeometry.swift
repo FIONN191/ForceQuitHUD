@@ -3,7 +3,7 @@ import Foundation
 
 /// Pure geometry helpers for positioning and resizing the floating HUD panel and collapsed ball.
 public enum PanelGeometry {
-    public static let expandedSize = CGSize(width: 310, height: 416)
+    public static let expandedSize = CGSize(width: 310, height: 444)
     public static let collapsedSize = CGSize(width: 48, height: 48)
     public static let screenMargin: CGFloat = 12
 

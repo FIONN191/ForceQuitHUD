@@ -7,6 +7,7 @@ struct HUDContentView: View {
     @ObservedObject var monitor: AppMonitor
     @ObservedObject var launcher: AppLauncher
     @ObservedObject var loginItems: LoginItemsManager
+    @ObservedObject var metrics: SystemMetricsMonitor
     @ObservedObject var updater: UpdateManager
     private enum AppsViewMode {
         case grid
@@ -254,6 +255,7 @@ struct HUDContentView: View {
         VStack(spacing: 0) {
             headerBar
             Divider().opacity(0.35)
+            metricsStrip
             searchBar
             if controller.activeTab == .running {
                 bulkActionBar
@@ -267,6 +269,52 @@ struct HUDContentView: View {
             Divider().opacity(0.35)
             footerBar
         }
+    }
+
+    private var metricsStrip: some View {
+        let snapshot = metrics.snapshot
+        return HStack(spacing: 5) {
+            SystemMetricPill(
+                systemName: "cpu",
+                label: "CPU",
+                value: snapshot.cpuText,
+                level: metricLevel(for: snapshot.cpuPercent, warnAt: 75, criticalAt: 90),
+                helpText: snapshot.cpuTooltip,
+                action: controller.openActivityMonitor
+            )
+            SystemMetricPill(
+                systemName: "memorychip",
+                label: "显存",
+                value: snapshot.vramText,
+                level: metricLevel(for: snapshot.vramPercent, warnAt: 75, criticalAt: 90),
+                helpText: snapshot.vramTooltip,
+                action: controller.openActivityMonitor
+            )
+            SystemMetricPill(
+                systemName: temperatureIcon(for: snapshot.temperatureCelsius),
+                label: "温度",
+                value: snapshot.temperatureText,
+                level: metricLevel(for: snapshot.temperatureCelsius, warnAt: 75, criticalAt: 90),
+                helpText: snapshot.temperatureTooltip,
+                action: controller.openActivityMonitor
+            )
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 7)
+    }
+
+    private func metricLevel(for value: Double?, warnAt: Double, criticalAt: Double) -> SystemMetricPill.Level {
+        guard let value else { return .normal }
+        if value >= criticalAt { return .critical }
+        if value >= warnAt { return .warning }
+        return .normal
+    }
+
+    private func temperatureIcon(for celsius: Double?) -> String {
+        guard let celsius else { return "thermometer.medium" }
+        if celsius >= 85 { return "thermometer.high" }
+        if celsius <= 45 { return "thermometer.low" }
+        return "thermometer.medium"
     }
 
     private var headerBar: some View {
@@ -1322,6 +1370,75 @@ private struct AppRowView: View {
                 Divider()
                 Button("卸载 \(item.name)", systemImage: "trash", role: .destructive, action: onUninstall)
             }
+        }
+    }
+}
+
+private struct SystemMetricPill: View {
+    enum Level {
+        case normal
+        case warning
+        case critical
+    }
+
+    let systemName: String
+    let label: String
+    let value: String
+    let level: Level
+    let helpText: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    private var tint: Color {
+        switch level {
+        case .normal: return .primary
+        case .warning: return .orange
+        case .critical: return .red
+        }
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 3.5) {
+                Image(systemName: systemName)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(level == .normal ? Color.secondary : tint)
+                Text(label)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Text(value)
+                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(level == .normal ? Color.primary.opacity(0.92) : tint)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 3.5)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(
+                        level == .normal
+                            ? Color.primary.opacity(isHovered ? 0.11 : 0.06)
+                            : tint.opacity(isHovered ? 0.22 : 0.14)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(
+                        level == .normal
+                            ? Color.white.opacity(isHovered ? 0.14 : 0.06)
+                            : tint.opacity(0.32),
+                        lineWidth: 0.5
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .help(helpText)
+        .onHover { hovering in
+            isHovered = hovering
         }
     }
 }

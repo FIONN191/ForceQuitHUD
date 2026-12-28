@@ -64,6 +64,7 @@ final class HUDController: ObservableObject {
     let monitor = AppMonitor()
     let launcher = AppLauncher()
     let loginItems = LoginItemsManager()
+    let metrics = SystemMetricsMonitor()
     lazy var launchpad = LaunchpadController(launcher: launcher, monitor: monitor)
     let updater = UpdateManager()
     private let launchManager = LaunchAgentManager()
@@ -144,6 +145,7 @@ final class HUDController: ObservableObject {
             monitor: monitor,
             launcher: launcher,
             loginItems: loginItems,
+            metrics: metrics,
             updater: updater
         )
         let hostingView = FirstMouseHostingView(rootView: rootView)
@@ -156,6 +158,7 @@ final class HUDController: ObservableObject {
         if isPanelVisible {
             panel.orderFrontRegardless()
         }
+        syncMetricsPolling()
 
         // Warm the Launchpad catalog and first-page thumbnails shortly after launch so opening feels instant.
         Task { @MainActor [weak self] in
@@ -177,6 +180,7 @@ final class HUDController: ObservableObject {
         monitor.refresh()
         loginItems.refresh()
         isPanelVisible = true
+        syncMetricsPolling()
         clampPanelIntoScreen(preferActiveScreen: preferActiveScreen)
         panel.orderFrontRegardless()
     }
@@ -207,6 +211,7 @@ final class HUDController: ObservableObject {
         reopenFollowUpTask?.cancel()
         lastHideInstant = ContinuousClock.now
         isPanelVisible = false
+        syncMetricsPolling()
         panel?.orderOut(nil)
         NSApp.deactivate()
         updater.installIfAllowedUnattended()
@@ -216,6 +221,7 @@ final class HUDController: ObservableObject {
         guard isCollapsed != collapsed else { return }
         isCollapsed = collapsed
         defaults.set(collapsed, forKey: Keys.isCollapsed)
+        syncMetricsPolling()
 
         guard let panel else { return }
         let visible = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? panel.frame
@@ -483,8 +489,13 @@ final class HUDController: ObservableObject {
 
     func quitApp() {
         launchpad.hide()
+        metrics.stop()
         monitor.stopObserving()
         NSApp.terminate(nil)
+    }
+
+    private func syncMetricsPolling() {
+        metrics.setActive(isPanelVisible && !isCollapsed)
     }
 
     func buildContextMenu() -> NSMenu {

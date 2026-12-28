@@ -467,4 +467,45 @@ struct ForceQuitHUDCoreTests {
         #expect(simulateRowClick(allowDragReorder: false) == 1)
         #expect(simulateRowClick(allowDragReorder: true) == 1)
     }
+
+    @Test("SystemMetricsCalculator computes CPU, VRAM percentages, and selects die temperature")
+    func systemMetricsCalculations() {
+        let prev = CPUTickSample(user: 100, system: 50, idle: 300, nice: 50)
+        let curr = CPUTickSample(user: 140, system: 60, idle: 350, nice: 50)
+        // deltaTotal = 100, deltaActive = 50 -> 50%
+        #expect(SystemMetricsCalculator.cpuUsagePercent(previous: prev, current: curr) == 50.0)
+        #expect(SystemMetricsCalculator.cpuUsagePercent(previous: prev, current: prev) == nil)
+
+        #expect(SystemMetricsCalculator.vramPercent(usedBytes: 2_147_483_648, budgetBytes: 8_589_934_592) == 25.0)
+        #expect(SystemMetricsCalculator.vramPercent(usedBytes: 100, budgetBytes: 0) == nil)
+
+        let readings: [(name: String, celsius: Double)] = [
+            ("PMU tdie1", 60.0),
+            ("PMU tdie2", 64.0),
+            ("PMU tdev2", 48.0),
+            ("gas gauge battery", 35.0),
+            ("NAND CH0 temp", 42.0),
+            ("bad sensor", -5.0)
+        ]
+        #expect(SystemMetricsCalculator.selectTemperature(from: readings) == 62.0)
+        #expect(SystemMetricsCalculator.selectBatteryTemperature(from: readings) == 35.0)
+
+        let snapshot = SystemMetricsSnapshot(
+            cpuPercent: 23.6,
+            vramPercent: 18.2,
+            vramUsedBytes: 2_000_000_000,
+            vramAllocatedBytes: 3_000_000_000,
+            vramBudgetBytes: 11_453_251_584,
+            gpuUtilizationPercent: 42.0,
+            memoryPercent: 61.0,
+            temperatureCelsius: 61.4,
+            batteryTemperatureCelsius: 35.0
+        )
+        #expect(snapshot.cpuText == "24%")
+        #expect(snapshot.vramText == "18%")
+        #expect(snapshot.temperatureText == "61°C")
+        #expect(SystemMetricsSnapshot.empty.cpuText == "--")
+        #expect(SystemMetricsSnapshot.empty.vramText == "--")
+        #expect(SystemMetricsSnapshot.empty.temperatureText == "--")
+    }
 }

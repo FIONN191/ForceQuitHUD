@@ -81,6 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             dnc.removeObserver(obs)
         }
         ipcObservers.removeAll()
+        controller.metrics.stop()
         controller.monitor.stopObserving()
     }
 
