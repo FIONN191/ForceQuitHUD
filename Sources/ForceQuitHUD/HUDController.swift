@@ -708,68 +708,33 @@ final class HUDController: ObservableObject {
     }
 
     private func makeBulkQuitMenuItem(scope: BulkQuitScope, count: Int) -> NSMenuItem {
-        let item = NSMenuItem(
-            title: "退出\(scope.shortTitle) (\(count))",
-            action: nil,
-            keyEquivalent: ""
-        )
-        guard count > 0, !monitor.isBatchTerminating else {
-            item.isEnabled = false
-            return item
-        }
-
-        let submenu = NSMenu()
-        let gracefulAction: Selector
         let forceAction: Selector
         switch scope {
         case .allApps:
-            gracefulAction = #selector(menuQuitAllAppsGraceful)
             forceAction = #selector(menuQuitAllAppsForce)
         case .allWeb:
-            gracefulAction = #selector(menuQuitAllWebGraceful)
             forceAction = #selector(menuQuitAllWebForce)
         case .aiApps:
-            gracefulAction = #selector(menuQuitAllAIGraceful)
             forceAction = #selector(menuQuitAllAIForce)
         }
-        let force = NSMenuItem(
-            title: "强制退出（默认）",
-            action: forceAction,
+        let item = NSMenuItem(
+            title: "强制退出\(scope.shortTitle) (\(count))",
+            action: count > 0 && !monitor.isBatchTerminating ? forceAction : nil,
             keyEquivalent: ""
         )
-        force.target = self
-        submenu.addItem(force)
-
-        let graceful = NSMenuItem(
-            title: "常规退出（允许保存提示）",
-            action: gracefulAction,
-            keyEquivalent: ""
-        )
-        graceful.target = self
-        submenu.addItem(graceful)
-
-        item.submenu = submenu
+        item.target = self
+        if count == 0 || monitor.isBatchTerminating {
+            item.isEnabled = false
+        }
         return item
-    }
-
-    @objc private func menuQuitAllAppsGraceful() {
-        monitor.terminateAll(scope: .allApps, force: false)
     }
 
     @objc private func menuQuitAllAppsForce() {
         monitor.terminateAll(scope: .allApps, force: true)
     }
 
-    @objc private func menuQuitAllWebGraceful() {
-        monitor.terminateAll(scope: .allWeb, force: false)
-    }
-
     @objc private func menuQuitAllWebForce() {
         monitor.terminateAll(scope: .allWeb, force: true)
-    }
-
-    @objc private func menuQuitAllAIGraceful() {
-        monitor.terminateAll(scope: .aiApps, force: false)
     }
 
     @objc private func menuQuitAllAIForce() {

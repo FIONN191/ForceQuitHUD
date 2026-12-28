@@ -622,21 +622,6 @@ struct HUDContentView: View {
 
                         Spacer()
 
-                        Button("常规退出") {
-                            pendingBulkQuit = nil
-                            monitor.terminateAll(scope: scope, force: false)
-                        }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Color.primary.opacity(0.14))
-                        )
-                        .help("请求退出，允许应用弹出保存提示")
-
                         Button("强制退出") {
                             pendingBulkQuit = nil
                             monitor.terminateAll(scope: scope, force: true)
@@ -651,7 +636,7 @@ struct HUDContentView: View {
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .fill(Color.red.opacity(0.84))
                         )
-                        .help("立即强制结束全部目标进程（默认）")
+                        .help("立即强制结束全部目标进程")
                     }
                 }
                 .padding(.horizontal, 9)
@@ -799,9 +784,6 @@ struct HUDContentView: View {
                                 },
                                 onForceQuit: {
                                     monitor.terminate(item, force: true)
-                                },
-                                onGracefulQuit: {
-                                    monitor.terminate(item, force: false)
                                 },
                                 onCloseAllFinderWindows: {
                                     monitor.closeAllFinderWindows()
@@ -1104,7 +1086,6 @@ private struct AppRowView: View {
     let onCopyInfo: () -> Void
     let onCopyPID: () -> Void
     let onForceQuit: () -> Void
-    let onGracefulQuit: () -> Void
     let onCloseAllFinderWindows: () -> Void
     let onUninstall: () -> Void
     let onDragChanged: (CGFloat, CGFloat) -> Void
@@ -1229,14 +1210,6 @@ private struct AppRowView: View {
                     }
                     .buttonStyle(.plain)
                     .help("锁定（防止误退或批量退出）")
-
-                    Button(action: onGracefulQuit) {
-                        Image(systemName: "minus.circle")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help("常规退出（允许保存提示）")
                 }
 
                 if item.isFinder {
@@ -1342,8 +1315,7 @@ private struct AppRowView: View {
             } else if isLocked {
                 Label("已锁定，解除锁定后才能退出", systemImage: "lock.fill")
             } else {
-                Button("强制退出（默认）", systemImage: "xmark.circle.fill", role: .destructive, action: onForceQuit)
-                Button("常规退出（允许保存提示）", systemImage: "minus.circle", action: onGracefulQuit)
+                Button("强制退出", systemImage: "xmark.circle.fill", role: .destructive, action: onForceQuit)
             }
             if canUninstall {
                 Divider()
