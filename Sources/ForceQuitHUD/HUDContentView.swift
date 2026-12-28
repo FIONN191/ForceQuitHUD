@@ -18,7 +18,10 @@ struct HUDContentView: View {
     @State private var appsViewMode: AppsViewMode = .list
     @State private var pendingBulkQuit: BulkQuitScope?
     @State private var draggingAppKey: String?
+    @State private var dragStartIndex: Int?
+    @State private var dragTargetIndex: Int?
     @State private var dragOffsetY: CGFloat = 0
+    @State private var dragRowPitch: CGFloat = 36
     @State private var rowFrames: [String: CGRect] = [:]
     @State private var isBallHovered = false
     @State private var isBallPressed = false
@@ -739,13 +742,15 @@ struct HUDContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
+                    let currentItems = filteredItems
                     LazyVStack(spacing: 3) {
-                        ForEach(filteredItems) { item in
+                        ForEach(Array(currentItems.enumerated()), id: \.element.id) { index, item in
                             let canToggleLogin = AppLoginItemsHelper.canToggleLoginItem(bundleURL: item.bundleURL)
                             let canUninstall = !item.isFinder && AppLoginItemsHelper.canUninstall(bundleURL: item.bundleURL)
                             let isPinned = monitor.isPinned(item)
                             let allowDragReorder = trimmedSearchText.isEmpty && (isPinned || !item.isFinder)
                             let isDragging = draggingAppKey == item.lockKey
+                            let rowOffsetY = visualDragOffset(for: item, at: index)
                             AppRowView(
                                 item: item,
                                 icon: monitor.icon(for: item),
@@ -805,27 +810,61 @@ struct HUDContentView: View {
                                     guard let bundleURL = item.bundleURL else { return }
                                     controller.uninstallApp(name: item.name, bundleURL: bundleURL, runningPID: item.pid)
                                 },
-                                onDragChanged: { translationY, locationY in
+                                onDragChanged: { translationY, _ in
                                     guard allowDragReorder else { return }
                                     if draggingAppKey == nil {
                                         draggingAppKey = item.lockKey
+                                        dragStartIndex = index
+                                        dragTargetIndex = index
+                                        let measuredHeight = rowFrames[item.lockKey]?.height ?? 33
+                                        dragRowPitch = max(28, measuredHeight + 3)
                                     }
+                                    guard let start = dragStartIndex, dragRowPitch > 0 else { return }
                                     dragOffsetY = translationY
+
                                     let draggedPinned = monitor.pinnedKeys.contains(item.lockKey)
-                                    if let target = filteredItems.first(where: { candidate in
-                                        guard candidate.lockKey != item.lockKey else { return false }
+                                    let allowedIndices = currentItems.enumerated().compactMap { idx, candidate -> Int? in
                                         let candidatePinned = monitor.pinnedKeys.contains(candidate.lockKey)
-                                        guard draggedPinned == candidatePinned else { return false }
-                                        guard let frame = rowFrames[candidate.lockKey] else { return false }
-                                        return locationY >= frame.minY && locationY <= frame.maxY
-                                    }) {
-                                        withAnimation(.easeOut(duration: 0.14)) {
-                                            monitor.moveApp(draggedKey: item.lockKey, to: target.lockKey)
+                                        guard draggedPinned == candidatePinned else { return nil }
+                                        if !candidatePinned && candidate.isFinder { return nil }
+                                        return idx
+                                    }
+                                    guard let minIdx = allowedIndices.first, let maxIdx = allowedIndices.last else { return }
+
+                                    let stepDelta = Int((translationY / dragRowPitch).rounded())
+                                    let clampedTarget = min(max(start + stepDelta, minIdx), maxIdx)
+                                    if clampedTarget != dragTargetIndex {
+                                        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                                            dragTargetIndex = clampedTarget
                                         }
                                     }
                                 },
                                 onDragEnded: {
-                                    withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
+                                    guard let draggedKey = draggingAppKey,
+                                          let start = dragStartIndex,
+                                          let target = dragTargetIndex else {
+                                        dragOffsetY = 0
+                                        draggingAppKey = nil
+                                        dragStartIndex = nil
+                                        dragTargetIndex = nil
+                                        return
+                                    }
+
+                                    let finalOffset = CGFloat(target - start) * dragRowPitch
+                                    let residual = dragOffsetY - finalOffset
+
+                                    var transaction = Transaction()
+                                    transaction.disablesAnimations = true
+                                    withTransaction(transaction) {
+                                        if target != start, currentItems.indices.contains(target) {
+                                            monitor.moveApp(draggedKey: draggedKey, to: currentItems[target].lockKey)
+                                        }
+                                        dragStartIndex = nil
+                                        dragTargetIndex = nil
+                                        dragOffsetY = residual
+                                    }
+
+                                    withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
                                         dragOffsetY = 0
                                         draggingAppKey = nil
                                     }
@@ -839,7 +878,7 @@ struct HUDContentView: View {
                                     )
                                 }
                             )
-                            .offset(y: isDragging ? dragOffsetY * 0.28 : 0)
+                            .offset(y: rowOffsetY)
                             .zIndex(isDragging ? 10 : 0)
                         }
 
@@ -909,6 +948,23 @@ struct HUDContentView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func visualDragOffset(for item: AppItem, at index: Int) -> CGFloat {
+        guard let draggingAppKey else { return 0 }
+        if item.lockKey == draggingAppKey {
+            return dragOffsetY
+        }
+        guard let start = dragStartIndex, let target = dragTargetIndex else {
+            return 0
+        }
+        if start < target && index > start && index <= target {
+            return -dragRowPitch
+        }
+        if target < start && index >= target && index < start {
+            return dragRowPitch
+        }
+        return 0
     }
 
     @ViewBuilder
