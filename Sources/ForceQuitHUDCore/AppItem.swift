@@ -249,18 +249,61 @@ public struct AppItem: Identifiable, Equatable, Sendable {
         }
     }
 
-    /// Sorts applications with active/normal apps alphabetically and Finder pinned at the end.
-    public static func sort(_ items: [AppItem]) -> [AppItem] {
-        items.sorted { lhs, rhs in
+    /// Sorts applications with pinned apps first, then custom-ordered/alphabetical apps, and unpinned Finder last.
+    public static func sort(
+        _ items: [AppItem],
+        pinnedKeys: [String] = [],
+        customOrderKeys: [String] = []
+    ) -> [AppItem] {
+        let pinnedIndex = Dictionary(pinnedKeys.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
+        let customIndex = Dictionary(customOrderKeys.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
+
+        return items.sorted { lhs, rhs in
+            let lhsPin = pinnedIndex[lhs.lockKey]
+            let rhsPin = pinnedIndex[rhs.lockKey]
+            if let lhsPin, let rhsPin {
+                if lhsPin != rhsPin { return lhsPin < rhsPin }
+                return lhs.pid < rhs.pid
+            }
+            if lhsPin != nil { return true }
+            if rhsPin != nil { return false }
+
             if lhs.isFinder != rhs.isFinder {
                 return !lhs.isFinder
             }
+
+            let lhsCustom = customIndex[lhs.lockKey]
+            let rhsCustom = customIndex[rhs.lockKey]
+            if let lhsCustom, let rhsCustom {
+                if lhsCustom != rhsCustom { return lhsCustom < rhsCustom }
+                return lhs.pid < rhs.pid
+            }
+            if lhsCustom != nil { return true }
+            if rhsCustom != nil { return false }
+
             let cmp = lhs.name.localizedCaseInsensitiveCompare(rhs.name)
             if cmp != .orderedSame {
                 return cmp == .orderedAscending
             }
             return lhs.pid < rhs.pid
         }
+    }
+
+    /// Reorders an array of lockKeys by moving `movingKey` to the position of `targetKey`.
+    public static func reorderedKeys(
+        _ keys: [String],
+        moving movingKey: String,
+        to targetKey: String
+    ) -> [String] {
+        guard movingKey != targetKey,
+              let fromIndex = keys.firstIndex(of: movingKey),
+              let toIndex = keys.firstIndex(of: targetKey) else {
+            return keys
+        }
+        var updated = keys
+        let element = updated.remove(at: fromIndex)
+        updated.insert(element, at: toIndex)
+        return updated
     }
 
     /// Filters items by app name or bundle identifier.

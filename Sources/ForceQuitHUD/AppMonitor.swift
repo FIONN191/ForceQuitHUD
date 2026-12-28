@@ -11,10 +11,14 @@ final class AppMonitor: ObservableObject {
     @Published private(set) var terminatingPIDs: Set<pid_t> = []
     @Published private(set) var isBatchTerminating: Bool = false
     @Published private(set) var lockedKeys: Set<String> = []
+    @Published private(set) var pinnedKeys: [String] = []
+    @Published private(set) var customOrderKeys: [String] = []
     @Published var bannerMessage: String?
     @Published var isBannerError: Bool = false
 
     private static let lockedKeysDefaultsKey = "ForceQuitHUD.lockedAppKeys"
+    private static let pinnedKeysDefaultsKey = "ForceQuitHUD.pinnedAppKeys"
+    private static let customOrderKeysDefaultsKey = "ForceQuitHUD.customAppOrderKeys"
     private let defaults = UserDefaults.standard
 
     var allAppTargets: [AppItem] {
@@ -65,6 +69,75 @@ final class AppMonitor: ObservableObject {
         defaults.set(Array(lockedKeys).sorted(), forKey: Self.lockedKeysDefaultsKey)
     }
 
+    func isPinned(_ item: AppItem) -> Bool {
+        pinnedKeys.contains(item.lockKey)
+    }
+
+    func togglePin(_ item: AppItem) {
+        let key = item.lockKey
+        if let idx = pinnedKeys.firstIndex(of: key) {
+            pinnedKeys.remove(at: idx)
+            savePinnedKeys()
+            applySort()
+            showBanner("已取消置顶 \(item.name)", isError: false)
+        } else {
+            pinnedKeys.insert(key, at: 0)
+            savePinnedKeys()
+            applySort()
+            showBanner("已置顶 \(item.name)", isError: false)
+        }
+    }
+
+    func moveApp(draggedKey: String, to targetKey: String) {
+        guard draggedKey != targetKey else { return }
+        let draggedIsPinned = pinnedKeys.contains(draggedKey)
+        let targetIsPinned = pinnedKeys.contains(targetKey)
+
+        if draggedIsPinned && targetIsPinned {
+            pinnedKeys = AppItem.reorderedKeys(pinnedKeys, moving: draggedKey, to: targetKey)
+            savePinnedKeys()
+            applySort()
+            return
+        }
+
+        if !draggedIsPinned && !targetIsPinned {
+            // Merge current visible unpinned non-Finder keys into customOrderKeys so drag order sticks immediately.
+            var merged = customOrderKeys
+            for item in items where !item.isFinder && !pinnedKeys.contains(item.lockKey) {
+                if !merged.contains(item.lockKey) {
+                    merged.append(item.lockKey)
+                }
+            }
+            let reordered = AppItem.reorderedKeys(merged, moving: draggedKey, to: targetKey)
+            customOrderKeys = reordered
+            saveCustomOrderKeys()
+            applySort()
+            return
+        }
+    }
+
+    func resetOrder() {
+        customOrderKeys.removeAll()
+        saveCustomOrderKeys()
+        applySort()
+        showBanner("已恢复默认应用排序", isError: false)
+    }
+
+    private func applySort() {
+        let sorted = AppItem.sort(items, pinnedKeys: pinnedKeys, customOrderKeys: customOrderKeys)
+        if sorted != items {
+            items = sorted
+        }
+    }
+
+    private func savePinnedKeys() {
+        defaults.set(pinnedKeys, forKey: Self.pinnedKeysDefaultsKey)
+    }
+
+    private func saveCustomOrderKeys() {
+        defaults.set(customOrderKeys, forKey: Self.customOrderKeysDefaultsKey)
+    }
+
     private var workspaceObservers: [NSObjectProtocol] = []
     private var refreshTimerTask: Task<Void, Never>?
     private var bannerDismissTask: Task<Void, Never>?
@@ -73,6 +146,8 @@ final class AppMonitor: ObservableObject {
     init() {
         let saved = defaults.stringArray(forKey: Self.lockedKeysDefaultsKey) ?? []
         self.lockedKeys = Set(saved)
+        self.pinnedKeys = defaults.stringArray(forKey: Self.pinnedKeysDefaultsKey) ?? []
+        self.customOrderKeys = defaults.stringArray(forKey: Self.customOrderKeysDefaultsKey) ?? []
         refresh()
         startObserving()
     }
@@ -131,7 +206,7 @@ final class AppMonitor: ObservableObject {
         }
 
         // Publish only real changes: this runs every few seconds and each publish re-renders the list.
-        let sorted = AppItem.sort(nextItems)
+        let sorted = AppItem.sort(nextItems, pinnedKeys: pinnedKeys, customOrderKeys: customOrderKeys)
         if sorted != items {
             items = sorted
         }

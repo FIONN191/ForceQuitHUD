@@ -1,6 +1,7 @@
 import AppKit
 import ForceQuitHUDCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct HUDContentView: View {
     @ObservedObject var controller: HUDController
@@ -17,6 +18,8 @@ struct HUDContentView: View {
     @State private var selectedAppCategory: AppCategory? = nil
     @State private var appsViewMode: AppsViewMode = .list
     @State private var pendingBulkQuit: BulkQuitScope?
+    @State private var draggingAppKey: String?
+    @State private var dragTargetAppKey: String?
     @State private var isBallHovered = false
     @State private var isBallPressed = false
 
@@ -740,15 +743,20 @@ struct HUDContentView: View {
                         ForEach(filteredItems) { item in
                             let canToggleLogin = AppLoginItemsHelper.canToggleLoginItem(bundleURL: item.bundleURL)
                             let canUninstall = !item.isFinder && AppLoginItemsHelper.canUninstall(bundleURL: item.bundleURL)
+                            let isPinned = monitor.isPinned(item)
+                            let allowDragReorder = trimmedSearchText.isEmpty && (isPinned || !item.isFinder)
                             AppRowView(
                                 item: item,
                                 icon: monitor.icon(for: item),
                                 isTerminating: monitor.terminatingPIDs.contains(item.pid),
                                 isLocked: monitor.isLocked(item),
+                                isPinned: isPinned,
+                                isDropTarget: dragTargetAppKey == item.lockKey && draggingAppKey != item.lockKey,
                                 isLoginItemEnabled: loginItems.isEnabled(for: item.bundleURL),
                                 isLoginItemPending: loginItems.isPending(for: item.bundleURL),
                                 canToggleLoginItem: canToggleLogin,
                                 canUninstall: canUninstall,
+                                hasCustomOrder: !monitor.customOrderKeys.isEmpty,
                                 onActivate: {
                                     monitor.activate(item)
                                 },
@@ -757,6 +765,12 @@ struct HUDContentView: View {
                                 },
                                 onToggleLock: {
                                     monitor.toggleLock(item)
+                                },
+                                onTogglePin: {
+                                    monitor.togglePin(item)
+                                },
+                                onResetOrder: {
+                                    monitor.resetOrder()
                                 },
                                 onToggleLoginItem: {
                                     guard let bundleURL = item.bundleURL else { return }
@@ -789,6 +803,23 @@ struct HUDContentView: View {
                                     guard let bundleURL = item.bundleURL else { return }
                                     controller.uninstallApp(name: item.name, bundleURL: bundleURL, runningPID: item.pid)
                                 }
+                            )
+                            .onDrag {
+                                guard allowDragReorder else {
+                                    return NSItemProvider()
+                                }
+                                draggingAppKey = item.lockKey
+                                return NSItemProvider(object: item.lockKey as NSString)
+                            }
+                            .onDrop(
+                                of: [UTType.text],
+                                delegate: AppRowDropDelegate(
+                                    targetItem: item,
+                                    allowReorder: allowDragReorder,
+                                    monitor: monitor,
+                                    draggingKey: $draggingAppKey,
+                                    dragTargetKey: $dragTargetAppKey
+                                )
                             )
                         }
 
@@ -962,18 +993,70 @@ struct HUDContentView: View {
     }
 }
 
+private struct AppRowDropDelegate: DropDelegate {
+    let targetItem: AppItem
+    let allowReorder: Bool
+    let monitor: AppMonitor
+    @Binding var draggingKey: String?
+    @Binding var dragTargetKey: String?
+
+    func validateDrop(info: DropInfo) -> Bool {
+        guard allowReorder, let draggingKey else { return false }
+        let draggedPinned = monitor.pinnedKeys.contains(draggingKey)
+        let targetPinned = monitor.pinnedKeys.contains(targetItem.lockKey)
+        return draggedPinned == targetPinned
+    }
+
+    func dropEntered(info: DropInfo) {
+        guard allowReorder,
+              let draggingKey,
+              draggingKey != targetItem.lockKey else { return }
+        let draggedPinned = monitor.pinnedKeys.contains(draggingKey)
+        let targetPinned = monitor.pinnedKeys.contains(targetItem.lockKey)
+        guard draggedPinned == targetPinned else { return }
+        dragTargetKey = targetItem.lockKey
+        withAnimation(.easeOut(duration: 0.14)) {
+            monitor.moveApp(draggedKey: draggingKey, to: targetItem.lockKey)
+        }
+    }
+
+    func dropExited(info: DropInfo) {
+        if dragTargetKey == targetItem.lockKey {
+            dragTargetKey = nil
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        guard allowReorder, let draggingKey else { return DropProposal(operation: .forbidden) }
+        let draggedPinned = monitor.pinnedKeys.contains(draggingKey)
+        let targetPinned = monitor.pinnedKeys.contains(targetItem.lockKey)
+        return DropProposal(operation: draggedPinned == targetPinned ? .move : .forbidden)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        dragTargetKey = nil
+        draggingKey = nil
+        return true
+    }
+}
+
 private struct AppRowView: View {
     let item: AppItem
     let icon: NSImage
     let isTerminating: Bool
     let isLocked: Bool
+    let isPinned: Bool
+    let isDropTarget: Bool
     let isLoginItemEnabled: Bool
     let isLoginItemPending: Bool
     let canToggleLoginItem: Bool
     let canUninstall: Bool
+    let hasCustomOrder: Bool
     let onActivate: () -> Void
     let onToggleHidden: () -> Void
     let onToggleLock: () -> Void
+    let onTogglePin: () -> Void
+    let onResetOrder: () -> Void
     let onToggleLoginItem: () -> Void
     let onRevealInFinder: () -> Void
     let onRelaunch: () -> Void
@@ -1002,6 +1085,13 @@ private struct AppRowView: View {
                             .foregroundStyle(item.isHidden ? .secondary : .primary)
                             .lineLimit(1)
                             .truncationMode(.tail)
+
+                        if isPinned {
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundStyle(Color.accentColor.opacity(0.95))
+                                .help("已置顶（右键可取消置顶，拖动可排序）")
+                        }
 
                         if item.isActive {
                             Circle()
@@ -1129,7 +1219,18 @@ private struct AppRowView: View {
         .padding(.vertical, 5.5)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.primary.opacity(isHovered ? 0.09 : 0.0))
+                .fill(
+                    isDropTarget
+                        ? Color.accentColor.opacity(0.18)
+                        : Color.primary.opacity(isHovered ? 0.09 : 0.0)
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(
+                    isDropTarget ? Color.accentColor.opacity(0.65) : Color.clear,
+                    lineWidth: 1
+                )
         )
         .contentShape(Rectangle())
         .onHover { hovering in
@@ -1142,6 +1243,14 @@ private struct AppRowView: View {
                 systemImage: item.isHidden ? "eye" : "eye.slash",
                 action: onToggleHidden
             )
+            Button(
+                isPinned ? "取消置顶" : "置顶应用",
+                systemImage: isPinned ? "pin.slash" : "pin",
+                action: onTogglePin
+            )
+            if hasCustomOrder {
+                Button("恢复默认排序", systemImage: "arrow.up.arrow.down", action: onResetOrder)
+            }
             if !item.isFinder {
                 Button(
                     isLocked ? "解除锁定" : "锁定（防退出）",

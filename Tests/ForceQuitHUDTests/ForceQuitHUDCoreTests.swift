@@ -356,4 +356,29 @@ struct ForceQuitHUDCoreTests {
         #expect(!AppLoginItemsHelper.canUninstall(bundleURL: URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")))
         #expect(!AppLoginItemsHelper.canUninstall(bundleURL: nil))
     }
+
+    @Test("Sort respects pinned apps, custom drag order, and reorderedKeys")
+    func sortPinnedAndCustomOrder() {
+        let finder = AppItem(pid: 1, name: "Finder", bundleIdentifier: "com.apple.finder", isActive: false, isHidden: false, isFinishedLaunching: true)
+        let alpha = AppItem(pid: 2, name: "Alpha", bundleIdentifier: "com.test.alpha", isActive: false, isHidden: false, isFinishedLaunching: true)
+        let beta = AppItem(pid: 3, name: "Beta", bundleIdentifier: "com.test.beta", isActive: false, isHidden: false, isFinishedLaunching: true)
+        let gamma = AppItem(pid: 4, name: "Gamma", bundleIdentifier: "com.test.gamma", isActive: false, isHidden: false, isFinishedLaunching: true)
+
+        let pinnedSorted = AppItem.sort(
+            [finder, alpha, beta, gamma],
+            pinnedKeys: [gamma.lockKey, finder.lockKey],
+            customOrderKeys: [beta.lockKey, alpha.lockKey]
+        )
+        #expect(pinnedSorted.map(\.name) == ["Gamma", "Finder", "Beta", "Alpha"])
+
+        let unpinnedFinderSorted = AppItem.sort(
+            [finder, alpha, beta, gamma],
+            pinnedKeys: [gamma.lockKey],
+            customOrderKeys: [beta.lockKey, alpha.lockKey]
+        )
+        #expect(unpinnedFinderSorted.map(\.name) == ["Gamma", "Beta", "Alpha", "Finder"])
+
+        #expect(AppItem.reorderedKeys(["a", "b", "c"], moving: "c", to: "a") == ["c", "a", "b"])
+        #expect(AppItem.reorderedKeys(["a", "b", "c"], moving: "a", to: "c") == ["b", "c", "a"])
+    }
 }
