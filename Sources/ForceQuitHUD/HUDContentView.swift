@@ -1,7 +1,6 @@
 import AppKit
 import ForceQuitHUDCore
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct HUDContentView: View {
     @ObservedObject var controller: HUDController
@@ -19,7 +18,8 @@ struct HUDContentView: View {
     @State private var appsViewMode: AppsViewMode = .list
     @State private var pendingBulkQuit: BulkQuitScope?
     @State private var draggingAppKey: String?
-    @State private var dragTargetAppKey: String?
+    @State private var dragOffsetY: CGFloat = 0
+    @State private var rowFrames: [String: CGRect] = [:]
     @State private var isBallHovered = false
     @State private var isBallPressed = false
 
@@ -745,13 +745,15 @@ struct HUDContentView: View {
                             let canUninstall = !item.isFinder && AppLoginItemsHelper.canUninstall(bundleURL: item.bundleURL)
                             let isPinned = monitor.isPinned(item)
                             let allowDragReorder = trimmedSearchText.isEmpty && (isPinned || !item.isFinder)
+                            let isDragging = draggingAppKey == item.lockKey
                             AppRowView(
                                 item: item,
                                 icon: monitor.icon(for: item),
                                 isTerminating: monitor.terminatingPIDs.contains(item.pid),
                                 isLocked: monitor.isLocked(item),
                                 isPinned: isPinned,
-                                isDropTarget: dragTargetAppKey == item.lockKey && draggingAppKey != item.lockKey,
+                                isDragging: isDragging,
+                                allowDragReorder: allowDragReorder,
                                 isLoginItemEnabled: loginItems.isEnabled(for: item.bundleURL),
                                 isLoginItemPending: loginItems.isPending(for: item.bundleURL),
                                 canToggleLoginItem: canToggleLogin,
@@ -802,25 +804,43 @@ struct HUDContentView: View {
                                 onUninstall: {
                                     guard let bundleURL = item.bundleURL else { return }
                                     controller.uninstallApp(name: item.name, bundleURL: bundleURL, runningPID: item.pid)
+                                },
+                                onDragChanged: { translationY, locationY in
+                                    guard allowDragReorder else { return }
+                                    if draggingAppKey == nil {
+                                        draggingAppKey = item.lockKey
+                                    }
+                                    dragOffsetY = translationY
+                                    let draggedPinned = monitor.pinnedKeys.contains(item.lockKey)
+                                    if let target = filteredItems.first(where: { candidate in
+                                        guard candidate.lockKey != item.lockKey else { return false }
+                                        let candidatePinned = monitor.pinnedKeys.contains(candidate.lockKey)
+                                        guard draggedPinned == candidatePinned else { return false }
+                                        guard let frame = rowFrames[candidate.lockKey] else { return false }
+                                        return locationY >= frame.minY && locationY <= frame.maxY
+                                    }) {
+                                        withAnimation(.easeOut(duration: 0.14)) {
+                                            monitor.moveApp(draggedKey: item.lockKey, to: target.lockKey)
+                                        }
+                                    }
+                                },
+                                onDragEnded: {
+                                    withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
+                                        dragOffsetY = 0
+                                        draggingAppKey = nil
+                                    }
                                 }
                             )
-                            .onDrag {
-                                guard allowDragReorder else {
-                                    return NSItemProvider()
+                            .background(
+                                GeometryReader { geo in
+                                    Color.clear.preference(
+                                        key: AppRowFramePreferenceKey.self,
+                                        value: [item.lockKey: geo.frame(in: .named("runningAppList"))]
+                                    )
                                 }
-                                draggingAppKey = item.lockKey
-                                return NSItemProvider(object: item.lockKey as NSString)
-                            }
-                            .onDrop(
-                                of: [UTType.text],
-                                delegate: AppRowDropDelegate(
-                                    targetItem: item,
-                                    allowReorder: allowDragReorder,
-                                    monitor: monitor,
-                                    draggingKey: $draggingAppKey,
-                                    dragTargetKey: $dragTargetAppKey
-                                )
                             )
+                            .offset(y: isDragging ? dragOffsetY * 0.28 : 0)
+                            .zIndex(isDragging ? 10 : 0)
                         }
 
                         if !unrunningMatches.isEmpty {
@@ -881,6 +901,10 @@ struct HUDContentView: View {
                     }
                     .padding(.horizontal, 8)
                     .padding(.bottom, 6)
+                    .coordinateSpace(name: "runningAppList")
+                    .onPreferenceChange(AppRowFramePreferenceKey.self) { nextFrames in
+                        rowFrames = nextFrames
+                    }
                 }
             }
         }
@@ -993,50 +1017,11 @@ struct HUDContentView: View {
     }
 }
 
-private struct AppRowDropDelegate: DropDelegate {
-    let targetItem: AppItem
-    let allowReorder: Bool
-    let monitor: AppMonitor
-    @Binding var draggingKey: String?
-    @Binding var dragTargetKey: String?
+private struct AppRowFramePreferenceKey: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
 
-    func validateDrop(info: DropInfo) -> Bool {
-        guard allowReorder, let draggingKey else { return false }
-        let draggedPinned = monitor.pinnedKeys.contains(draggingKey)
-        let targetPinned = monitor.pinnedKeys.contains(targetItem.lockKey)
-        return draggedPinned == targetPinned
-    }
-
-    func dropEntered(info: DropInfo) {
-        guard allowReorder,
-              let draggingKey,
-              draggingKey != targetItem.lockKey else { return }
-        let draggedPinned = monitor.pinnedKeys.contains(draggingKey)
-        let targetPinned = monitor.pinnedKeys.contains(targetItem.lockKey)
-        guard draggedPinned == targetPinned else { return }
-        dragTargetKey = targetItem.lockKey
-        withAnimation(.easeOut(duration: 0.14)) {
-            monitor.moveApp(draggedKey: draggingKey, to: targetItem.lockKey)
-        }
-    }
-
-    func dropExited(info: DropInfo) {
-        if dragTargetKey == targetItem.lockKey {
-            dragTargetKey = nil
-        }
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        guard allowReorder, let draggingKey else { return DropProposal(operation: .forbidden) }
-        let draggedPinned = monitor.pinnedKeys.contains(draggingKey)
-        let targetPinned = monitor.pinnedKeys.contains(targetItem.lockKey)
-        return DropProposal(operation: draggedPinned == targetPinned ? .move : .forbidden)
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        dragTargetKey = nil
-        draggingKey = nil
-        return true
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
     }
 }
 
@@ -1046,7 +1031,8 @@ private struct AppRowView: View {
     let isTerminating: Bool
     let isLocked: Bool
     let isPinned: Bool
-    let isDropTarget: Bool
+    let isDragging: Bool
+    let allowDragReorder: Bool
     let isLoginItemEnabled: Bool
     let isLoginItemPending: Bool
     let canToggleLoginItem: Bool
@@ -1066,63 +1052,81 @@ private struct AppRowView: View {
     let onGracefulQuit: () -> Void
     let onCloseAllFinderWindows: () -> Void
     let onUninstall: () -> Void
+    let onDragChanged: (CGFloat, CGFloat) -> Void
+    let onDragEnded: () -> Void
 
     @State private var isHovered = false
 
     var body: some View {
         HStack(spacing: 8) {
-            Button(action: onActivate) {
-                HStack(spacing: 8) {
-                    Image(nsImage: icon)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: 22, height: 22)
-                        .opacity(item.isHidden ? 0.55 : 1.0)
+            HStack(spacing: 8) {
+                if allowDragReorder && (isHovered || isDragging) {
+                    Image(systemName: "line.3.horizontal")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(isDragging ? Color.accentColor : Color.secondary.opacity(0.6))
+                        .frame(width: 10)
+                        .transition(.opacity)
+                }
 
-                    HStack(spacing: 5) {
-                        Text(item.name)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(item.isHidden ? .secondary : .primary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                Image(nsImage: icon)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 22, height: 22)
+                    .opacity(item.isHidden ? 0.55 : 1.0)
 
-                        if isPinned {
-                            Image(systemName: "pin.fill")
-                                .font(.system(size: 8.5, weight: .semibold))
-                                .foregroundStyle(Color.accentColor.opacity(0.95))
-                                .help("已置顶（右键可取消置顶，拖动可排序）")
-                        }
+                HStack(spacing: 5) {
+                    Text(item.name)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(item.isHidden ? .secondary : .primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
 
-                        if item.isActive {
-                            Circle()
-                                .fill(Color.green.opacity(0.85))
-                                .frame(width: 5, height: 5)
-                                .help("当前前台应用")
-                        }
-
-                        if isLocked {
-                            Image(systemName: "lock.fill")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(Color.orange.opacity(0.95))
-                                .help("已锁定（不会被单个或批量退出）")
-                        } else if item.isHidden {
-                            Image(systemName: "eye.slash")
-                                .font(.system(size: 9.5, weight: .medium))
-                                .foregroundStyle(.secondary.opacity(0.8))
-                                .help("已隐藏")
-                        } else if isHovered {
-                            Image(systemName: "arrow.up.forward")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(.secondary.opacity(0.75))
-                        }
+                    if isPinned {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(Color.accentColor.opacity(0.95))
+                            .help("已置顶（右键可取消置顶，拖动可排序）")
                     }
 
-                    Spacer(minLength: 4)
+                    if item.isActive {
+                        Circle()
+                            .fill(Color.green.opacity(0.85))
+                            .frame(width: 5, height: 5)
+                            .help("当前前台应用")
+                    }
+
+                    if isLocked {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(Color.orange.opacity(0.95))
+                            .help("已锁定（不会被单个或批量退出）")
+                    } else if item.isHidden {
+                        Image(systemName: "eye.slash")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(.secondary.opacity(0.8))
+                            .help("已隐藏")
+                    } else if isHovered {
+                        Image(systemName: "arrow.up.forward")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.secondary.opacity(0.75))
+                    }
                 }
-                .contentShape(Rectangle())
+
+                Spacer(minLength: 4)
             }
-            .buttonStyle(.plain)
-            .help("点击切换到 \(item.name)，右键查看更多操作")
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onActivate)
+            .gesture(
+                DragGesture(minimumDistance: 5, coordinateSpace: .named("runningAppList"))
+                    .onChanged { value in
+                        onDragChanged(value.translation.height, value.location.y)
+                    }
+                    .onEnded { _ in
+                        onDragEnded()
+                    },
+                including: allowDragReorder ? .all : .none
+            )
+            .help("点击切换到 \(item.name)，按住上下拖动排序，右键查看更多操作")
 
             if isTerminating {
                 ProgressView()
@@ -1220,18 +1224,20 @@ private struct AppRowView: View {
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(
-                    isDropTarget
-                        ? Color.accentColor.opacity(0.18)
+                    isDragging
+                        ? Color.accentColor.opacity(0.20)
                         : Color.primary.opacity(isHovered ? 0.09 : 0.0)
                 )
         )
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(
-                    isDropTarget ? Color.accentColor.opacity(0.65) : Color.clear,
+                    isDragging ? Color.accentColor.opacity(0.65) : Color.clear,
                     lineWidth: 1
                 )
         )
+        .scaleEffect(isDragging ? 1.02 : 1.0)
+        .shadow(color: isDragging ? Color.black.opacity(0.28) : Color.clear, radius: 6, y: 2)
         .contentShape(Rectangle())
         .onHover { hovering in
             isHovered = hovering
