@@ -336,4 +336,24 @@ struct ForceQuitHUDCoreTests {
             try ReleaseInfo.parse(Data(#"{"tag_name":"latest"}"#.utf8))
         }
     }
+
+    @Test("AppLoginItemsHelper normalizes paths, escapes AppleScript, and protects system apps")
+    func appLoginItemsAndUninstallGuards() {
+        #expect(AppLoginItemsHelper.normalizePath(" /Applications/Demo.app/ ") == "/Applications/Demo.app")
+        #expect(AppLoginItemsHelper.parsePaths("/Applications/A.app\n/Applications/B.app/\n\n") == [
+            "/Applications/A.app",
+            "/Applications/B.app"
+        ])
+        #expect(AppLoginItemsHelper.escapeAppleScriptString(#"/Applications/My "App"\One.app"#) == #"/Applications/My \"App\"\\One.app"#)
+
+        #expect(AppLoginItemsHelper.canToggleLoginItem(bundleURL: URL(fileURLWithPath: "/Applications/Clocker.app")))
+        #expect(!AppLoginItemsHelper.canToggleLoginItem(bundleURL: URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")))
+        #expect(!AppLoginItemsHelper.canToggleLoginItem(bundleURL: nil))
+
+        #expect(AppLoginItemsHelper.canUninstall(bundleURL: URL(fileURLWithPath: "/Applications/Clocker.app")))
+        #expect(AppLoginItemsHelper.canUninstall(bundleURL: URL(fileURLWithPath: "/Users/test/Applications/Demo.app")))
+        #expect(!AppLoginItemsHelper.canUninstall(bundleURL: URL(fileURLWithPath: "/System/Applications/Safari.app")))
+        #expect(!AppLoginItemsHelper.canUninstall(bundleURL: URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")))
+        #expect(!AppLoginItemsHelper.canUninstall(bundleURL: nil))
+    }
 }

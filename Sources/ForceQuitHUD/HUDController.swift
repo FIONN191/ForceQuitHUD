@@ -63,6 +63,7 @@ final class HUDController: ObservableObject {
 
     let monitor = AppMonitor()
     let launcher = AppLauncher()
+    let loginItems = LoginItemsManager()
     lazy var launchpad = LaunchpadController(launcher: launcher, monitor: monitor)
     let updater = UpdateManager()
     private let launchManager = LaunchAgentManager()
@@ -138,7 +139,13 @@ final class HUDController: ObservableObject {
         let origin = initialOrigin(size: initialSize, in: visibleFrame)
 
         let panel = FloatingPanel(contentRect: CGRect(origin: origin, size: initialSize))
-        let rootView = HUDContentView(controller: self, monitor: monitor, launcher: launcher, updater: updater)
+        let rootView = HUDContentView(
+            controller: self,
+            monitor: monitor,
+            launcher: launcher,
+            loginItems: loginItems,
+            updater: updater
+        )
         let hostingView = NSHostingView(rootView: rootView)
         hostingView.sizingOptions = []
         hostingView.autoresizingMask = [.width, .height]
@@ -168,6 +175,7 @@ final class HUDController: ObservableObject {
     func showPanel(preferActiveScreen: Bool = false) {
         guard let panel else { return }
         monitor.refresh()
+        loginItems.refresh()
         isPanelVisible = true
         clampPanelIntoScreen(preferActiveScreen: preferActiveScreen)
         panel.orderFrontRegardless()
@@ -527,6 +535,13 @@ final class HUDController: ObservableObject {
         menu.addItem(makeBulkQuitMenuItem(scope: .allApps, count: monitor.allAppTargets.count))
         menu.addItem(makeBulkQuitMenuItem(scope: .allWeb, count: monitor.allWebTargets.count))
         menu.addItem(makeBulkQuitMenuItem(scope: .aiApps, count: monitor.allAITargets.count))
+        let closeFinderWindowsItem = NSMenuItem(
+            title: "关闭所有 Finder 窗口",
+            action: #selector(menuCloseAllFinderWindows),
+            keyEquivalent: ""
+        )
+        closeFinderWindowsItem.target = self
+        menu.addItem(closeFinderWindowsItem)
         if !monitor.lockedKeys.isEmpty {
             let unlockItem = NSMenuItem(
                 title: "解锁全部锁定项 (\(monitor.lockedKeys.count))",
@@ -717,6 +732,14 @@ final class HUDController: ObservableObject {
             gracefulAction = #selector(menuQuitAllAIGraceful)
             forceAction = #selector(menuQuitAllAIForce)
         }
+        let force = NSMenuItem(
+            title: "强制退出（默认）",
+            action: forceAction,
+            keyEquivalent: ""
+        )
+        force.target = self
+        submenu.addItem(force)
+
         let graceful = NSMenuItem(
             title: "常规退出（允许保存提示）",
             action: gracefulAction,
@@ -724,14 +747,6 @@ final class HUDController: ObservableObject {
         )
         graceful.target = self
         submenu.addItem(graceful)
-
-        let force = NSMenuItem(
-            title: "强制退出",
-            action: forceAction,
-            keyEquivalent: ""
-        )
-        force.target = self
-        submenu.addItem(force)
 
         item.submenu = submenu
         return item
@@ -763,6 +778,29 @@ final class HUDController: ObservableObject {
 
     @objc private func menuUnlockAll() {
         monitor.unlockAll()
+    }
+
+    @objc private func menuCloseAllFinderWindows() {
+        monitor.closeAllFinderWindows()
+    }
+
+    func uninstallApp(name: String, bundleURL: URL, runningPID: pid_t? = nil) {
+        launcher.confirmAndUninstall(
+            name: name,
+            bundleURL: bundleURL,
+            runningPID: runningPID,
+            beforeTrash: { [weak self] in
+                await self?.loginItems.removeIfEnabled(bundleURL: bundleURL)
+            },
+            onResult: { [weak self] message, isError in
+                self?.monitor.showBanner(message, isError: isError)
+            },
+            onCompleted: { [weak self] succeeded in
+                guard succeeded else { return }
+                self?.monitor.refresh()
+                self?.launcher.refresh()
+            }
+        )
     }
 
     private var currentExecutablePath: String? {

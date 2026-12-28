@@ -185,6 +185,83 @@ final class AppLauncher: ObservableObject {
         onResult?("已复制路径: \(item.name)", false)
     }
 
+    func removeItemFromCatalog(bundleURL: URL) {
+        let targetPath = AppLoginItemsHelper.normalizePath(bundleURL.path)
+        items.removeAll { AppLoginItemsHelper.normalizePath($0.url.path) == targetPath }
+        cgIconCache.removeValue(forKey: targetPath)
+        nsIconCache.removeValue(forKey: targetPath)
+    }
+
+    /// Shows a confirmation alert above the HUD panel, terminates if running, removes login item, and moves the app bundle to Trash.
+    func confirmAndUninstall(
+        name: String,
+        bundleURL: URL,
+        runningPID: pid_t? = nil,
+        beforeTrash: (@MainActor () async -> Void)? = nil,
+        onResult: ((String, Bool) -> Void)? = nil,
+        onCompleted: (@MainActor (Bool) -> Void)? = nil
+    ) {
+        guard AppLoginItemsHelper.canUninstall(bundleURL: bundleURL) else {
+            onResult?("系统应用不支持卸载: \(name)", true)
+            onCompleted?(false)
+            return
+        }
+
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "确定要卸载「\(name)」吗？"
+        var details = "将把应用移到废纸篓：\n\(bundleURL.path)"
+        if runningPID != nil {
+            details += "\n\n卸载前会先强制退出该应用。"
+        }
+        alert.informativeText = details
+
+        let uninstallButton = alert.addButton(withTitle: "移到废纸篓")
+        uninstallButton.hasDestructiveAction = true
+        alert.addButton(withTitle: "取消")
+        alert.window.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+
+        NSApp.activate(ignoringOtherApps: true)
+        let response = alert.runModal()
+        NSApp.deactivate()
+
+        guard response == .alertFirstButtonReturn else {
+            return
+        }
+
+        Task { @MainActor [weak self] in
+            if let pid = runningPID {
+                _ = await ProcessTerminator.terminate(pid: pid, force: true)
+                try? await Task.sleep(for: .milliseconds(150))
+            }
+
+            if let beforeTrash {
+                await beforeTrash()
+            }
+
+            let targetURL = bundleURL.standardizedFileURL
+            let trashResult = await Task.detached(priority: .userInitiated) { () -> Result<Void, Error> in
+                do {
+                    try FileManager.default.trashItem(at: targetURL, resultingItemURL: nil)
+                    return .success(())
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+
+            guard let self else { return }
+            switch trashResult {
+            case .success:
+                self.removeItemFromCatalog(bundleURL: targetURL)
+                onResult?("已卸载 \(name)（已移到废纸篓）", false)
+                onCompleted?(true)
+            case .failure(let error):
+                onResult?("卸载失败: \(error.localizedDescription)", true)
+                onCompleted?(false)
+            }
+        }
+    }
+
     private func openFolderURL(_ url: URL, title: String, onResult: ((String, Bool) -> Void)? = nil) {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else {

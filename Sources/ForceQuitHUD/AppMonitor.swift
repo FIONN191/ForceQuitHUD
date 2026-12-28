@@ -119,6 +119,7 @@ final class AppMonitor: ObservableObject {
                 pid: pid,
                 name: name,
                 bundleIdentifier: app.bundleIdentifier,
+                bundleURL: app.bundleURL?.standardizedFileURL,
                 isActive: app.isActive,
                 isHidden: app.isHidden,
                 isFinishedLaunching: app.isFinishedLaunching,
@@ -207,6 +208,63 @@ final class AppMonitor: ObservableObject {
         }
         NSWorkspace.shared.activateFileViewerSelecting([bundleURL])
         showBanner("已在 Finder 中显示 \(item.name)", isError: false)
+    }
+
+    func closeAllFinderWindows() {
+        Task { @MainActor [weak self] in
+            let result = await Task.detached(priority: .userInitiated) { () -> Result<Int, Error> in
+                let script = """
+                tell application "Finder"
+                    set winCount to count of windows
+                    if winCount > 0 then
+                        close every window
+                    end if
+                    return winCount
+                end tell
+                """
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+                process.arguments = ["-e", script]
+
+                let outPipe = Pipe()
+                let errPipe = Pipe()
+                process.standardOutput = outPipe
+                process.standardError = errPipe
+
+                do {
+                    try process.run()
+                    process.waitUntilExit()
+                } catch {
+                    return .failure(error)
+                }
+
+                if process.terminationStatus == 0 {
+                    let out = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? "0"
+                    return .success(Int(out) ?? 0)
+                } else {
+                    let err = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? "未知错误"
+                    return .failure(NSError(
+                        domain: "ForceQuitHUD.Finder",
+                        code: Int(process.terminationStatus),
+                        userInfo: [NSLocalizedDescriptionKey: err]
+                    ))
+                }
+            }.value
+
+            guard let self else { return }
+            switch result {
+            case .success(let count):
+                if count > 0 {
+                    self.showBanner("已关闭 \(count) 个 Finder 窗口", isError: false)
+                } else {
+                    self.showBanner("当前没有打开的 Finder 窗口", isError: false)
+                }
+            case .failure(let error):
+                self.showBanner("关闭 Finder 窗口失败: \(error.localizedDescription)", isError: true)
+            }
+        }
     }
 
     func copyInfo(_ item: AppItem) {

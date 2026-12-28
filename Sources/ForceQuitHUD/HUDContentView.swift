@@ -6,6 +6,7 @@ struct HUDContentView: View {
     @ObservedObject var controller: HUDController
     @ObservedObject var monitor: AppMonitor
     @ObservedObject var launcher: AppLauncher
+    @ObservedObject var loginItems: LoginItemsManager
     @ObservedObject var updater: UpdateManager
     private enum AppsViewMode {
         case grid
@@ -14,7 +15,7 @@ struct HUDContentView: View {
 
     @State private var searchText = ""
     @State private var selectedAppCategory: AppCategory? = nil
-    @State private var appsViewMode: AppsViewMode = .grid
+    @State private var appsViewMode: AppsViewMode = .list
     @State private var pendingBulkQuit: BulkQuitScope?
     @State private var isBallHovered = false
     @State private var isBallPressed = false
@@ -468,12 +469,23 @@ struct HUDContentView: View {
                         let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 4)
                         LazyVGrid(columns: columns, spacing: 10) {
                             ForEach(filteredInstalledApps) { item in
+                                let canToggleLogin = AppLoginItemsHelper.canToggleLoginItem(bundleURL: item.url)
+                                let canUninstall = AppLoginItemsHelper.canUninstall(bundleURL: item.url)
                                 InstalledAppGridTile(
                                     item: item,
                                     icon: launcher.icon(for: item),
                                     isRunning: runningPaths.contains(item.id),
+                                    isLoginItemEnabled: loginItems.isEnabled(for: item.url),
+                                    isLoginItemPending: loginItems.isPending(for: item.url),
+                                    canToggleLoginItem: canToggleLogin,
+                                    canUninstall: canUninstall,
                                     onOpen: {
                                         launcher.openApp(item) { message, isError in
+                                            monitor.showBanner(message, isError: isError)
+                                        }
+                                    },
+                                    onToggleLoginItem: {
+                                        loginItems.toggle(bundleURL: item.url, name: item.name) { message, isError in
                                             monitor.showBanner(message, isError: isError)
                                         }
                                     },
@@ -486,6 +498,10 @@ struct HUDContentView: View {
                                         launcher.copyPath(item) { message, isError in
                                             monitor.showBanner(message, isError: isError)
                                         }
+                                    },
+                                    onUninstall: {
+                                        let runningPID = monitor.items.first(where: { $0.bundleURL?.standardizedFileURL == item.url.standardizedFileURL })?.pid
+                                        controller.uninstallApp(name: item.name, bundleURL: item.url, runningPID: runningPID)
                                     }
                                 )
                             }
@@ -496,12 +512,23 @@ struct HUDContentView: View {
                     } else {
                         LazyVStack(spacing: 3) {
                             ForEach(filteredInstalledApps) { item in
+                                let canToggleLogin = AppLoginItemsHelper.canToggleLoginItem(bundleURL: item.url)
+                                let canUninstall = AppLoginItemsHelper.canUninstall(bundleURL: item.url)
                                 InstalledAppRowView(
                                     item: item,
                                     icon: launcher.icon(for: item),
                                     isRunning: runningPaths.contains(item.id),
+                                    isLoginItemEnabled: loginItems.isEnabled(for: item.url),
+                                    isLoginItemPending: loginItems.isPending(for: item.url),
+                                    canToggleLoginItem: canToggleLogin,
+                                    canUninstall: canUninstall,
                                     onOpen: {
                                         launcher.openApp(item) { message, isError in
+                                            monitor.showBanner(message, isError: isError)
+                                        }
+                                    },
+                                    onToggleLoginItem: {
+                                        loginItems.toggle(bundleURL: item.url, name: item.name) { message, isError in
                                             monitor.showBanner(message, isError: isError)
                                         }
                                     },
@@ -514,6 +541,10 @@ struct HUDContentView: View {
                                         launcher.copyPath(item) { message, isError in
                                             monitor.showBanner(message, isError: isError)
                                         }
+                                    },
+                                    onUninstall: {
+                                        let runningPID = monitor.items.first(where: { $0.bundleURL?.standardizedFileURL == item.url.standardizedFileURL })?.pid
+                                        controller.uninstallApp(name: item.name, bundleURL: item.url, runningPID: runningPID)
                                     }
                                 )
                             }
@@ -601,6 +632,7 @@ struct HUDContentView: View {
                             monitor.terminateAll(scope: scope, force: true)
                         }
                         .buttonStyle(.plain)
+                        .keyboardShortcut(.defaultAction)
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(Color.white)
                         .padding(.horizontal, 8)
@@ -609,7 +641,7 @@ struct HUDContentView: View {
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .fill(Color.red.opacity(0.84))
                         )
-                        .help("立即强制结束全部目标进程")
+                        .help("立即强制结束全部目标进程（默认）")
                     }
                 }
                 .padding(.horizontal, 9)
@@ -702,11 +734,17 @@ struct HUDContentView: View {
                 ScrollView {
                     LazyVStack(spacing: 3) {
                         ForEach(filteredItems) { item in
+                            let canToggleLogin = AppLoginItemsHelper.canToggleLoginItem(bundleURL: item.bundleURL)
+                            let canUninstall = !item.isFinder && AppLoginItemsHelper.canUninstall(bundleURL: item.bundleURL)
                             AppRowView(
                                 item: item,
                                 icon: monitor.icon(for: item),
                                 isTerminating: monitor.terminatingPIDs.contains(item.pid),
                                 isLocked: monitor.isLocked(item),
+                                isLoginItemEnabled: loginItems.isEnabled(for: item.bundleURL),
+                                isLoginItemPending: loginItems.isPending(for: item.bundleURL),
+                                canToggleLoginItem: canToggleLogin,
+                                canUninstall: canUninstall,
                                 onActivate: {
                                     monitor.activate(item)
                                 },
@@ -715,6 +753,12 @@ struct HUDContentView: View {
                                 },
                                 onToggleLock: {
                                     monitor.toggleLock(item)
+                                },
+                                onToggleLoginItem: {
+                                    guard let bundleURL = item.bundleURL else { return }
+                                    loginItems.toggle(bundleURL: bundleURL, name: item.name) { message, isError in
+                                        monitor.showBanner(message, isError: isError)
+                                    }
                                 },
                                 onRevealInFinder: {
                                     monitor.revealInFinder(item)
@@ -733,6 +777,13 @@ struct HUDContentView: View {
                                 },
                                 onGracefulQuit: {
                                     monitor.terminate(item, force: false)
+                                },
+                                onCloseAllFinderWindows: {
+                                    monitor.closeAllFinderWindows()
+                                },
+                                onUninstall: {
+                                    guard let bundleURL = item.bundleURL else { return }
+                                    controller.uninstallApp(name: item.name, bundleURL: bundleURL, runningPID: item.pid)
                                 }
                             )
                         }
@@ -756,12 +807,23 @@ struct HUDContentView: View {
                             .padding(.bottom, 2)
 
                             ForEach(unrunningMatches) { item in
+                                let canToggleLogin = AppLoginItemsHelper.canToggleLoginItem(bundleURL: item.url)
+                                let canUninstall = AppLoginItemsHelper.canUninstall(bundleURL: item.url)
                                 InstalledAppRowView(
                                     item: item,
                                     icon: launcher.icon(for: item),
                                     isRunning: false,
+                                    isLoginItemEnabled: loginItems.isEnabled(for: item.url),
+                                    isLoginItemPending: loginItems.isPending(for: item.url),
+                                    canToggleLoginItem: canToggleLogin,
+                                    canUninstall: canUninstall,
                                     onOpen: {
                                         launcher.openApp(item) { message, isError in
+                                            monitor.showBanner(message, isError: isError)
+                                        }
+                                    },
+                                    onToggleLoginItem: {
+                                        loginItems.toggle(bundleURL: item.url, name: item.name) { message, isError in
                                             monitor.showBanner(message, isError: isError)
                                         }
                                     },
@@ -774,6 +836,9 @@ struct HUDContentView: View {
                                         launcher.copyPath(item) { message, isError in
                                             monitor.showBanner(message, isError: isError)
                                         }
+                                    },
+                                    onUninstall: {
+                                        controller.uninstallApp(name: item.name, bundleURL: item.url, runningPID: nil)
                                     }
                                 )
                             }
@@ -898,15 +963,22 @@ private struct AppRowView: View {
     let icon: NSImage
     let isTerminating: Bool
     let isLocked: Bool
+    let isLoginItemEnabled: Bool
+    let isLoginItemPending: Bool
+    let canToggleLoginItem: Bool
+    let canUninstall: Bool
     let onActivate: () -> Void
     let onToggleHidden: () -> Void
     let onToggleLock: () -> Void
+    let onToggleLoginItem: () -> Void
     let onRevealInFinder: () -> Void
     let onRelaunch: () -> Void
     let onCopyInfo: () -> Void
     let onCopyPID: () -> Void
     let onForceQuit: () -> Void
     let onGracefulQuit: () -> Void
+    let onCloseAllFinderWindows: () -> Void
+    let onUninstall: () -> Void
 
     @State private var isHovered = false
 
@@ -981,6 +1053,21 @@ private struct AppRowView: View {
                 .buttonStyle(.plain)
                 .help("点击解除锁定")
             } else {
+                if canToggleLoginItem && (isLoginItemEnabled || isLoginItemPending || isHovered) {
+                    if isLoginItemPending {
+                        ProgressView()
+                            .controlSize(.mini)
+                    } else {
+                        Button(action: onToggleLoginItem) {
+                            Image(systemName: isLoginItemEnabled ? "sunrise.fill" : "sunrise")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(isLoginItemEnabled ? Color.accentColor : Color.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help(isLoginItemEnabled ? "已开启开机自启，点击关闭" : "开启开机自启")
+                    }
+                }
+
                 if isHovered && !item.isFinder {
                     Button(action: onToggleLock) {
                         Image(systemName: "lock.open")
@@ -997,6 +1084,22 @@ private struct AppRowView: View {
                     }
                     .buttonStyle(.plain)
                     .help("常规退出（允许保存提示）")
+                }
+
+                if item.isFinder {
+                    Button(action: onCloseAllFinderWindows) {
+                        Text("关窗")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(Color.primary.opacity(isHovered ? 1.0 : 0.85))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Color.primary.opacity(isHovered ? 0.16 : 0.08))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("一键关闭所有打开的 Finder 窗口")
                 }
 
                 Button(action: onForceQuit) {
@@ -1042,6 +1145,13 @@ private struct AppRowView: View {
                     action: onToggleLock
                 )
             }
+            if canToggleLoginItem {
+                Button(
+                    isLoginItemEnabled ? "关闭开机自启" : "开启开机自启",
+                    systemImage: isLoginItemEnabled ? "sunrise.fill" : "sunrise",
+                    action: onToggleLoginItem
+                )
+            }
             Divider()
             if !isLocked {
                 Button("重新启动", systemImage: "arrow.clockwise", action: onRelaunch)
@@ -1053,12 +1163,17 @@ private struct AppRowView: View {
             }
             Divider()
             if item.isFinder {
+                Button("关闭所有 Finder 窗口", systemImage: "xmark.square", action: onCloseAllFinderWindows)
                 Button("重启 Finder", systemImage: "arrow.clockwise.circle", action: onForceQuit)
             } else if isLocked {
                 Label("已锁定，解除锁定后才能退出", systemImage: "lock.fill")
             } else {
+                Button("强制退出（默认）", systemImage: "xmark.circle.fill", role: .destructive, action: onForceQuit)
                 Button("常规退出（允许保存提示）", systemImage: "minus.circle", action: onGracefulQuit)
-                Button("强制退出", systemImage: "xmark.circle.fill", role: .destructive, action: onForceQuit)
+            }
+            if canUninstall {
+                Divider()
+                Button("卸载 \(item.name)", systemImage: "trash", role: .destructive, action: onUninstall)
             }
         }
     }
@@ -1164,9 +1279,15 @@ private struct InstalledAppGridTile: View {
     let item: InstalledAppItem
     let icon: NSImage
     let isRunning: Bool
+    let isLoginItemEnabled: Bool
+    let isLoginItemPending: Bool
+    let canToggleLoginItem: Bool
+    let canUninstall: Bool
     let onOpen: () -> Void
+    let onToggleLoginItem: () -> Void
     let onRevealInFinder: () -> Void
     let onCopyPath: () -> Void
+    let onUninstall: () -> Void
 
     @State private var isHovered = false
 
@@ -1213,8 +1334,19 @@ private struct InstalledAppGridTile: View {
         }
         .contextMenu {
             Button(isRunning ? "切换到 \(item.name)" : "打开 \(item.name)", systemImage: "arrow.up.forward.app", action: onOpen)
+            if canToggleLoginItem {
+                Button(
+                    isLoginItemEnabled ? "关闭开机自启" : "开启开机自启",
+                    systemImage: isLoginItemEnabled ? "sunrise.fill" : "sunrise",
+                    action: onToggleLoginItem
+                )
+            }
             Button("在 Finder 中显示", systemImage: "folder", action: onRevealInFinder)
             Button("复制应用路径", systemImage: "doc.on.doc", action: onCopyPath)
+            if canUninstall {
+                Divider()
+                Button("卸载 \(item.name)", systemImage: "trash", role: .destructive, action: onUninstall)
+            }
         }
     }
 }
@@ -1223,9 +1355,15 @@ private struct InstalledAppRowView: View {
     let item: InstalledAppItem
     let icon: NSImage
     let isRunning: Bool
+    let isLoginItemEnabled: Bool
+    let isLoginItemPending: Bool
+    let canToggleLoginItem: Bool
+    let canUninstall: Bool
     let onOpen: () -> Void
+    let onToggleLoginItem: () -> Void
     let onRevealInFinder: () -> Void
     let onCopyPath: () -> Void
+    let onUninstall: () -> Void
 
     @State private var isHovered = false
 
@@ -1258,6 +1396,21 @@ private struct InstalledAppRowView: View {
             }
             .buttonStyle(.plain)
             .help("点击打开 \(item.name)（\(item.sourceLabel)）")
+
+            if canToggleLoginItem && (isLoginItemEnabled || isLoginItemPending || isHovered) {
+                if isLoginItemPending {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Button(action: onToggleLoginItem) {
+                        Image(systemName: isLoginItemEnabled ? "sunrise.fill" : "sunrise")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(isLoginItemEnabled ? Color.accentColor : Color.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(isLoginItemEnabled ? "已开启开机自启，点击关闭" : "开启开机自启")
+                }
+            }
 
             if isHovered {
                 Button(action: onRevealInFinder) {
@@ -1297,8 +1450,19 @@ private struct InstalledAppRowView: View {
         }
         .contextMenu {
             Button(isRunning ? "切换到 \(item.name)" : "打开 \(item.name)", systemImage: "arrow.up.forward.app", action: onOpen)
+            if canToggleLoginItem {
+                Button(
+                    isLoginItemEnabled ? "关闭开机自启" : "开启开机自启",
+                    systemImage: isLoginItemEnabled ? "sunrise.fill" : "sunrise",
+                    action: onToggleLoginItem
+                )
+            }
             Button("在 Finder 中显示", systemImage: "folder", action: onRevealInFinder)
             Button("复制应用路径", systemImage: "doc.on.doc", action: onCopyPath)
+            if canUninstall {
+                Divider()
+                Button("卸载 \(item.name)", systemImage: "trash", role: .destructive, action: onUninstall)
+            }
         }
     }
 }

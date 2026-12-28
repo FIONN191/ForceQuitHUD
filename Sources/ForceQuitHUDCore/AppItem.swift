@@ -30,6 +30,7 @@ public struct AppItem: Identifiable, Equatable, Sendable {
     public let pid: pid_t
     public let name: String
     public let bundleIdentifier: String?
+    public let bundleURL: URL?
     public let isActive: Bool
     public let isHidden: Bool
     public let isFinishedLaunching: Bool
@@ -54,6 +55,7 @@ public struct AppItem: Identifiable, Equatable, Sendable {
         pid: pid_t,
         name: String,
         bundleIdentifier: String?,
+        bundleURL: URL? = nil,
         isActive: Bool,
         isHidden: Bool,
         isFinishedLaunching: Bool,
@@ -63,6 +65,7 @@ public struct AppItem: Identifiable, Equatable, Sendable {
         self.pid = pid
         self.name = name
         self.bundleIdentifier = bundleIdentifier
+        self.bundleURL = bundleURL
         self.isActive = isActive
         self.isHidden = isHidden
         self.isFinishedLaunching = isFinishedLaunching
