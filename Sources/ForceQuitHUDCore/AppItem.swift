@@ -268,10 +268,6 @@ public struct AppItem: Identifiable, Equatable, Sendable {
             if lhsPin != nil { return true }
             if rhsPin != nil { return false }
 
-            if lhs.isFinder != rhs.isFinder {
-                return !lhs.isFinder
-            }
-
             let lhsCustom = customIndex[lhs.lockKey]
             let rhsCustom = customIndex[rhs.lockKey]
             if let lhsCustom, let rhsCustom {
@@ -280,6 +276,10 @@ public struct AppItem: Identifiable, Equatable, Sendable {
             }
             if lhsCustom != nil { return true }
             if rhsCustom != nil { return false }
+
+            if lhs.isFinder != rhs.isFinder {
+                return !lhs.isFinder
+            }
 
             let cmp = lhs.name.localizedCaseInsensitiveCompare(rhs.name)
             if cmp != .orderedSame {

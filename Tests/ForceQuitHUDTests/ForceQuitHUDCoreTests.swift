@@ -378,6 +378,13 @@ struct ForceQuitHUDCoreTests {
         )
         #expect(unpinnedFinderSorted.map(\.name) == ["Gamma", "Beta", "Alpha", "Finder"])
 
+        let customFinderSorted = AppItem.sort(
+            [finder, alpha, beta, gamma],
+            pinnedKeys: [],
+            customOrderKeys: [beta.lockKey, finder.lockKey, alpha.lockKey, gamma.lockKey]
+        )
+        #expect(customFinderSorted.map(\.name) == ["Beta", "Finder", "Alpha", "Gamma"])
+
         #expect(AppItem.reorderedKeys(["a", "b", "c"], moving: "c", to: "a") == ["c", "a", "b"])
         #expect(AppItem.reorderedKeys(["a", "b", "c"], moving: "a", to: "c") == ["b", "c", "a"])
     }

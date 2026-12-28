@@ -748,7 +748,7 @@ struct HUDContentView: View {
                             let canToggleLogin = AppLoginItemsHelper.canToggleLoginItem(bundleURL: item.bundleURL)
                             let canUninstall = !item.isFinder && AppLoginItemsHelper.canUninstall(bundleURL: item.bundleURL)
                             let isPinned = monitor.isPinned(item)
-                            let allowDragReorder = trimmedSearchText.isEmpty && (isPinned || !item.isFinder)
+                            let allowDragReorder = trimmedSearchText.isEmpty
                             let isDragging = draggingAppKey == item.lockKey
                             let rowOffsetY = visualDragOffset(for: item, at: index)
                             AppRowView(
@@ -826,7 +826,6 @@ struct HUDContentView: View {
                                     let allowedIndices = currentItems.enumerated().compactMap { idx, candidate -> Int? in
                                         let candidatePinned = monitor.pinnedKeys.contains(candidate.lockKey)
                                         guard draggedPinned == candidatePinned else { return nil }
-                                        if !candidatePinned && candidate.isFinder { return nil }
                                         return idx
                                     }
                                     guard let minIdx = allowedIndices.first, let maxIdx = allowedIndices.last else { return }

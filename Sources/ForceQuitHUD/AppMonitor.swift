@@ -101,9 +101,9 @@ final class AppMonitor: ObservableObject {
         }
 
         if !draggedIsPinned && !targetIsPinned {
-            // Merge current visible unpinned non-Finder keys into customOrderKeys so drag order sticks immediately.
+            // Merge current visible unpinned keys (including Finder) into customOrderKeys so drag order sticks immediately.
             var merged = customOrderKeys
-            for item in items where !item.isFinder && !pinnedKeys.contains(item.lockKey) {
+            for item in items where !pinnedKeys.contains(item.lockKey) {
                 if !merged.contains(item.lockKey) {
                     merged.append(item.lockKey)
                 }
