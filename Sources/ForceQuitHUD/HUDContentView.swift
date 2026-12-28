@@ -288,6 +288,10 @@ struct HUDContentView: View {
                         .padding(.vertical, 1.5)
                         .background(Color.primary.opacity(0.10))
                         .clipShape(Capsule())
+
+                    Text("v\(updater.currentVersion)")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary.opacity(0.85))
                 }
                 .allowsHitTesting(false)
 
