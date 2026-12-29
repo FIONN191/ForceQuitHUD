@@ -5,6 +5,7 @@ public enum BulkQuitScope: String, Identifiable, Equatable, Sendable {
     case allApps
     case allWeb
     case aiApps
+    case everything
 
     public var id: String { rawValue }
 
@@ -13,6 +14,7 @@ public enum BulkQuitScope: String, Identifiable, Equatable, Sendable {
         case .allApps: return "全部软件"
         case .allWeb: return "全部网页"
         case .aiApps: return "全部 AI"
+        case .everything: return "一键全关"
         }
     }
 
@@ -21,6 +23,7 @@ public enum BulkQuitScope: String, Identifiable, Equatable, Sendable {
         case .allApps: return "软件"
         case .allWeb: return "网页/浏览器"
         case .aiApps: return "AI 应用"
+        case .everything: return "软件/网页"
         }
     }
 }
@@ -239,7 +242,7 @@ public struct AppItem: Identifiable, Equatable, Sendable {
         items.filter { item in
             guard !item.isFinder, !lockedKeys.contains(item.lockKey) else { return false }
             switch scope {
-            case .allApps:
+            case .allApps, .everything:
                 return true
             case .allWeb:
                 return item.isWeb

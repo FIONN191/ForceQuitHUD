@@ -267,50 +267,53 @@ final class AppMonitor: ObservableObject {
         showBanner("已在 Finder 中显示 \(item.name)", isError: false)
     }
 
+    private func closeFinderWindowsCount() async -> Result<Int, Error> {
+        await Task.detached(priority: .userInitiated) { () -> Result<Int, Error> in
+            let script = """
+            tell application "Finder"
+                set winCount to count of windows
+                if winCount > 0 then
+                    close every window
+                end if
+                return winCount
+            end tell
+            """
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            process.arguments = ["-e", script]
+
+            let outPipe = Pipe()
+            let errPipe = Pipe()
+            process.standardOutput = outPipe
+            process.standardError = errPipe
+
+            do {
+                try process.run()
+                process.waitUntilExit()
+            } catch {
+                return .failure(error)
+            }
+
+            if process.terminationStatus == 0 {
+                let out = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? "0"
+                return .success(Int(out) ?? 0)
+            } else {
+                let err = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? "未知错误"
+                return .failure(NSError(
+                    domain: "ForceQuitHUD.Finder",
+                    code: Int(process.terminationStatus),
+                    userInfo: [NSLocalizedDescriptionKey: err]
+                ))
+            }
+        }.value
+    }
+
     func closeAllFinderWindows() {
         Task { @MainActor [weak self] in
-            let result = await Task.detached(priority: .userInitiated) { () -> Result<Int, Error> in
-                let script = """
-                tell application "Finder"
-                    set winCount to count of windows
-                    if winCount > 0 then
-                        close every window
-                    end if
-                    return winCount
-                end tell
-                """
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-                process.arguments = ["-e", script]
-
-                let outPipe = Pipe()
-                let errPipe = Pipe()
-                process.standardOutput = outPipe
-                process.standardError = errPipe
-
-                do {
-                    try process.run()
-                    process.waitUntilExit()
-                } catch {
-                    return .failure(error)
-                }
-
-                if process.terminationStatus == 0 {
-                    let out = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
-                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? "0"
-                    return .success(Int(out) ?? 0)
-                } else {
-                    let err = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
-                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? "未知错误"
-                    return .failure(NSError(
-                        domain: "ForceQuitHUD.Finder",
-                        code: Int(process.terminationStatus),
-                        userInfo: [NSLocalizedDescriptionKey: err]
-                    ))
-                }
-            }.value
-
             guard let self else { return }
+            let result = await self.closeFinderWindowsCount()
             switch result {
             case .success(let count):
                 if count > 0 {
@@ -410,10 +413,36 @@ final class AppMonitor: ObservableObject {
 
     func terminateAll(scope: BulkQuitScope, force: Bool) {
         guard !isBatchTerminating else { return }
+        let alsoCloseFinderWindows = (scope == .everything)
         let skippedLocked = lockedCount(for: scope)
         let targets = AppItem.targets(for: scope, in: items, excluding: lockedKeys)
             .filter { !terminatingPIDs.contains($0.pid) }
-        guard !targets.isEmpty else {
+
+        if targets.isEmpty {
+            if alsoCloseFinderWindows {
+                isBatchTerminating = true
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let finderResult = await self.closeFinderWindowsCount()
+                    self.isBatchTerminating = false
+                    self.refresh()
+                    let skippedSuffix = skippedLocked > 0 ? "（已跳过 \(skippedLocked) 个锁定）" : ""
+                    switch finderResult {
+                    case .success(let count):
+                        if count > 0 {
+                            self.showBanner("已关闭 \(count) 个 Finder 窗口\(skippedSuffix)", isError: false)
+                        } else if skippedLocked > 0 {
+                            self.showBanner("全部 \(skippedLocked) 个软件已锁定，无 Finder 窗口", isError: false)
+                        } else {
+                            self.showBanner("没有可退出的软件或 Finder 窗口", isError: false)
+                        }
+                    case .failure(let error):
+                        self.showBanner("关闭 Finder 窗口失败: \(error.localizedDescription)\(skippedSuffix)", isError: true)
+                    }
+                }
+                return
+            }
+
             if skippedLocked > 0 {
                 showBanner("全部 \(skippedLocked) 个\(scope.unitName)均已锁定", isError: false)
             } else {
@@ -428,6 +457,13 @@ final class AppMonitor: ObservableObject {
         }
 
         Task { @MainActor [weak self] in
+            let finderTask: Task<Result<Int, Error>, Never>? = alsoCloseFinderWindows
+                ? Task { [weak self] in
+                    guard let self else { return .success(0) }
+                    return await self.closeFinderWindowsCount()
+                }
+                : nil
+
             let results = await withTaskGroup(of: (pid_t, TerminationResult).self) { group in
                 for item in targets {
                     let pid = item.pid
@@ -444,6 +480,8 @@ final class AppMonitor: ObservableObject {
                 return collected
             }
 
+            let finderResult = await finderTask?.value
+
             guard let self else { return }
             for (pid, _) in results {
                 self.terminatingPIDs.remove(pid)
@@ -455,11 +493,26 @@ final class AppMonitor: ObservableObject {
             let succeededCount = results.count - failedCount
             let verb = force ? "已强制退出" : "已请求退出"
             let skippedSuffix = skippedLocked > 0 ? "（已跳过 \(skippedLocked) 个锁定）" : ""
-            if failedCount > 0 {
-                self.showBanner("\(verb) \(succeededCount) 个\(scope.unitName)，\(failedCount) 个失败\(skippedSuffix)", isError: true)
-            } else {
-                self.showBanner("\(verb) \(succeededCount) 个\(scope.unitName)\(skippedSuffix)", isError: false)
+            var message = failedCount > 0
+                ? "\(verb) \(succeededCount) 个\(scope.unitName)，\(failedCount) 个失败"
+                : "\(verb) \(succeededCount) 个\(scope.unitName)"
+            var isError = failedCount > 0
+
+            if let finderResult {
+                switch finderResult {
+                case .success(let count):
+                    if count > 0 {
+                        message += "，已关闭 \(count) 个 Finder 窗口"
+                    } else {
+                        message += "，无 Finder 窗口"
+                    }
+                case .failure(let error):
+                    message += "，Finder 关窗失败: \(error.localizedDescription)"
+                    isError = true
+                }
             }
+
+            self.showBanner("\(message)\(skippedSuffix)", isError: isError)
         }
     }
 

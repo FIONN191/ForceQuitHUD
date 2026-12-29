@@ -68,11 +68,13 @@ struct ForceQuitHUDCoreTests {
         #expect(AppItem.targets(for: .allApps, in: items).map(\.name) == ["Antigravity", "ego lite", "ChatGPT Web"])
         #expect(AppItem.targets(for: .allWeb, in: items).map(\.name) == ["ego lite", "ChatGPT Web"])
         #expect(AppItem.targets(for: .aiApps, in: items).map(\.name) == ["Antigravity", "ChatGPT Web"])
+        #expect(AppItem.targets(for: .everything, in: items).map(\.name) == ["Antigravity", "ego lite", "ChatGPT Web"])
 
         let locked: Set<String> = [items[0].lockKey, items[1].lockKey]
         #expect(AppItem.targets(for: .allApps, in: items, excluding: locked).map(\.name) == ["ChatGPT Web"])
         #expect(AppItem.targets(for: .allWeb, in: items, excluding: locked).map(\.name) == ["ChatGPT Web"])
         #expect(AppItem.targets(for: .aiApps, in: items, excluding: locked).map(\.name) == ["ChatGPT Web"])
+        #expect(AppItem.targets(for: .everything, in: items, excluding: locked).map(\.name) == ["ChatGPT Web"])
     }
 
     @Test("Detects Antigravity, ChatGPT, Claude, Orca, Muse and related AI apps")

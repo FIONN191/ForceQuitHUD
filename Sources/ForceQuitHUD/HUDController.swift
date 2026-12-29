@@ -546,6 +546,7 @@ final class HUDController: ObservableObject {
         menu.addItem(makeBulkQuitMenuItem(scope: .allApps, count: monitor.allAppTargets.count))
         menu.addItem(makeBulkQuitMenuItem(scope: .allWeb, count: monitor.allWebTargets.count))
         menu.addItem(makeBulkQuitMenuItem(scope: .aiApps, count: monitor.allAITargets.count))
+        menu.addItem(makeBulkQuitMenuItem(scope: .everything, count: monitor.allAppTargets.count))
         let closeFinderWindowsItem = NSMenuItem(
             title: "关闭所有 Finder 窗口",
             action: #selector(menuCloseAllFinderWindows),
@@ -720,23 +721,33 @@ final class HUDController: ObservableObject {
 
     private func makeBulkQuitMenuItem(scope: BulkQuitScope, count: Int) -> NSMenuItem {
         let forceAction: Selector
+        let title: String
+        let enabled: Bool
         switch scope {
         case .allApps:
             forceAction = #selector(menuQuitAllAppsForce)
+            title = "强制退出\(scope.shortTitle) (\(count))"
+            enabled = count > 0 && !monitor.isBatchTerminating
         case .allWeb:
             forceAction = #selector(menuQuitAllWebForce)
+            title = "强制退出\(scope.shortTitle) (\(count))"
+            enabled = count > 0 && !monitor.isBatchTerminating
         case .aiApps:
             forceAction = #selector(menuQuitAllAIForce)
+            title = "强制退出\(scope.shortTitle) (\(count))"
+            enabled = count > 0 && !monitor.isBatchTerminating
+        case .everything:
+            forceAction = #selector(menuQuitEverythingForce)
+            title = "一键全关：软件 / 网页 / Finder 窗口 (\(count))"
+            enabled = !monitor.isBatchTerminating
         }
         let item = NSMenuItem(
-            title: "强制退出\(scope.shortTitle) (\(count))",
-            action: count > 0 && !monitor.isBatchTerminating ? forceAction : nil,
+            title: title,
+            action: enabled ? forceAction : nil,
             keyEquivalent: ""
         )
         item.target = self
-        if count == 0 || monitor.isBatchTerminating {
-            item.isEnabled = false
-        }
+        item.isEnabled = enabled
         return item
     }
 
@@ -750,6 +761,10 @@ final class HUDController: ObservableObject {
 
     @objc private func menuQuitAllAIForce() {
         monitor.terminateAll(scope: .aiApps, force: true)
+    }
+
+    @objc private func menuQuitEverythingForce() {
+        monitor.terminateAll(scope: .everything, force: true)
     }
 
     @objc private func menuUnlockAll() {

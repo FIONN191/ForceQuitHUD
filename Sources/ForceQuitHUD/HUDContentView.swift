@@ -137,12 +137,14 @@ struct HUDContentView: View {
             }
             .onChange(of: monitor.items) { _, _ in
                 if let scope = pendingBulkQuit,
+                   scope != .everything,
                    AppItem.targets(for: scope, in: monitor.items, excluding: monitor.lockedKeys).isEmpty {
                     pendingBulkQuit = nil
                 }
             }
             .onChange(of: monitor.lockedKeys) { _, _ in
                 if let scope = pendingBulkQuit,
+                   scope != .everything,
                    AppItem.targets(for: scope, in: monitor.items, excluding: monitor.lockedKeys).isEmpty {
                     pendingBulkQuit = nil
                 }
@@ -622,12 +624,21 @@ struct HUDContentView: View {
                 let targets = AppItem.targets(for: scope, in: monitor.items, excluding: monitor.lockedKeys)
                 let skippedLocked = monitor.lockedCount(for: scope)
                 VStack(alignment: .leading, spacing: 6) {
+                    let isRedScope = (scope == .allApps || scope == .everything)
                     HStack(spacing: 6) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.system(size: 10))
-                            .foregroundStyle(scope == .allApps ? Color.red : Color.accentColor)
-                        Text("退出全部 \(targets.count) 个\(scope.unitName)？")
+                            .foregroundStyle(isRedScope ? Color.red : Color.accentColor)
+                        Text(
+                            scope == .everything
+                                ? (targets.isEmpty
+                                    ? "关闭全部 Finder 窗口？"
+                                    : "退出 \(targets.count) 个软件/网页并关 Finder 窗口？")
+                                : "退出全部 \(targets.count) 个\(scope.unitName)？"
+                        )
                             .font(.system(size: 11, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.9)
                         Spacer()
                         if skippedLocked > 0 {
                             HStack(spacing: 2.5) {
@@ -695,7 +706,7 @@ struct HUDContentView: View {
                         .overlay(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .strokeBorder(
-                                    (scope == .allApps ? Color.red : Color.accentColor).opacity(0.32),
+                                    ((scope == .allApps || scope == .everything) ? Color.red : Color.accentColor).opacity(0.32),
                                     lineWidth: 0.75
                                 )
                         )
@@ -704,44 +715,59 @@ struct HUDContentView: View {
                 let lockedApps = monitor.lockedCount(for: .allApps)
                 let lockedWeb = monitor.lockedCount(for: .allWeb)
                 let lockedAI = monitor.lockedCount(for: .aiApps)
-                HStack(spacing: 5) {
+                VStack(spacing: 5) {
+                    HStack(spacing: 5) {
+                        BulkQuitPillButton(
+                            title: "全部软件",
+                            count: allAppTargets.count,
+                            systemName: "square.stack.3d.up.slash",
+                            tint: .red,
+                            isEnabled: !allAppTargets.isEmpty && !monitor.isBatchTerminating,
+                            helpText: lockedApps > 0
+                                ? "批量退出除 Finder 和 \(lockedApps) 个锁定项外的全部运行中应用"
+                                : "批量退出除 Finder 外的全部运行中应用"
+                        ) {
+                            pendingBulkQuit = .allApps
+                        }
+
+                        BulkQuitPillButton(
+                            title: "全部网页",
+                            count: allWebTargets.count,
+                            systemName: "globe",
+                            tint: .accentColor,
+                            isEnabled: !allWebTargets.isEmpty && !monitor.isBatchTerminating,
+                            helpText: lockedWeb > 0
+                                ? "批量退出除 \(lockedWeb) 个锁定项外的全部浏览器及独立网页应用"
+                                : "批量退出全部浏览器及独立网页应用"
+                        ) {
+                            pendingBulkQuit = .allWeb
+                        }
+
+                        BulkQuitPillButton(
+                            title: "全部 AI",
+                            count: allAITargets.count,
+                            systemName: "sparkles",
+                            tint: .purple,
+                            isEnabled: !allAITargets.isEmpty && !monitor.isBatchTerminating,
+                            helpText: lockedAI > 0
+                                ? "批量退出除 \(lockedAI) 个锁定项外的 Antigravity、ChatGPT、Claude、Orca、Muse 等 AI 应用"
+                                : "批量退出 Antigravity、ChatGPT、Claude、Orca、Muse 等 AI 应用"
+                        ) {
+                            pendingBulkQuit = .aiApps
+                        }
+                    }
+
                     BulkQuitPillButton(
-                        title: "全部软件",
+                        title: "关闭全部 App / 网页 / Finder 窗口",
                         count: allAppTargets.count,
-                        systemName: "square.stack.3d.up.slash",
+                        systemName: "xmark.square.fill",
                         tint: .red,
-                        isEnabled: !allAppTargets.isEmpty && !monitor.isBatchTerminating,
+                        isEnabled: !monitor.isBatchTerminating,
                         helpText: lockedApps > 0
-                            ? "批量退出除 Finder 和 \(lockedApps) 个锁定项外的全部运行中应用"
-                            : "批量退出除 Finder 外的全部运行中应用"
+                            ? "一键强制退出除 Finder 和 \(lockedApps) 个锁定项外的全部软件与网页应用，并关闭所有 Finder 窗口"
+                            : "一键强制退出除 Finder 外的全部软件与网页应用，并关闭所有 Finder 窗口"
                     ) {
-                        pendingBulkQuit = .allApps
-                    }
-
-                    BulkQuitPillButton(
-                        title: "全部网页",
-                        count: allWebTargets.count,
-                        systemName: "globe",
-                        tint: .accentColor,
-                        isEnabled: !allWebTargets.isEmpty && !monitor.isBatchTerminating,
-                        helpText: lockedWeb > 0
-                            ? "批量退出除 \(lockedWeb) 个锁定项外的全部浏览器及独立网页应用"
-                            : "批量退出全部浏览器及独立网页应用"
-                    ) {
-                        pendingBulkQuit = .allWeb
-                    }
-
-                    BulkQuitPillButton(
-                        title: "全部 AI",
-                        count: allAITargets.count,
-                        systemName: "sparkles",
-                        tint: .purple,
-                        isEnabled: !allAITargets.isEmpty && !monitor.isBatchTerminating,
-                        helpText: lockedAI > 0
-                            ? "批量退出除 \(lockedAI) 个锁定项外的 Antigravity、ChatGPT、Claude、Orca、Muse 等 AI 应用"
-                            : "批量退出 Antigravity、ChatGPT、Claude、Orca、Muse 等 AI 应用"
-                    ) {
-                        pendingBulkQuit = .aiApps
+                        pendingBulkQuit = .everything
                     }
                 }
             }
